@@ -1,0 +1,3011 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Сейв-зона</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400;1,600&family=JetBrains+Mono:wght@300;400&display=swap');
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #050505;
+  cursor: none;
+  font-family: 'Cormorant Garamond', serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  touch-action: none;
+}
+
+#gameCanvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#fade-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  opacity: 1;
+  pointer-events: none;
+  z-index: 100;
+  transition: none;
+}
+
+#custom-cursor {
+  position: fixed;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 200;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle, rgba(255,255,255,0.8) 0%, rgba(255,255,255,0.3) 40%, transparent 70%);
+  transform: translate(-50%, -50%);
+  will-change: transform, width, height;
+}
+
+#hint-text {
+  position: fixed;
+  bottom: 8%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: 'Cormorant Garamond', serif;
+  font-style: italic;
+  color: rgba(200, 190, 170, 0.5);
+  font-size: clamp(13px, 1.8vw, 20px);
+  pointer-events: none;
+  z-index: 50;
+  opacity: 0;
+  transition: opacity 1s ease;
+  text-align: center;
+  max-width: 80%;
+}
+
+#easter-egg {
+  position: fixed;
+  bottom: 5%;
+  right: 5%;
+  font-family: 'Cormorant Garamond', serif;
+  font-size: clamp(28px, 4vw, 50px);
+  color: rgba(200, 180, 220, 0.4);
+  pointer-events: none;
+  z-index: 50;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+#level-indicator {
+  position: fixed;
+  top: 15px;
+  right: 20px;
+  font-family: 'Cormorant Garamond', serif;
+  font-size: clamp(14px, 1.5vw, 20px);
+  color: rgba(200, 190, 170, 0.2);
+  pointer-events: none;
+  z-index: 50;
+}
+
+#ui-text {
+  position: fixed;
+  top: 15px;
+  right: 60px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: clamp(11px, 1.2vw, 16px);
+  color: rgba(200, 190, 170, 0.4);
+  pointer-events: none;
+  z-index: 50;
+}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="fade-overlay"></div>
+<div id="custom-cursor"></div>
+<div id="hint-text"></div>
+<div id="easter-egg">:3</div>
+<div id="level-indicator"></div>
+<div id="ui-text"></div>
+
+<script>
+// ============================================================
+// CONFIGURATION & CONSTANTS
+// ============================================================
+const AUDIO_PATHS = {
+  sound_start:       'audio/sfx/sound_start.mp3',
+  ambient_rain:      'audio/ambient/ambient_rain.mp3',
+  music_level1:      'audio/music/music_level1.mp3',
+  sound_heal:        'audio/sfx/sound_heal.mp3',
+  voice_purr:        'audio/voice/voice_purr.mp3',
+  ambient_wind:      'audio/ambient/ambient_wind.mp3',
+  music_level2:      'audio/music/music_level2.mp3',
+  sound_click:       'audio/sfx/sound_click.mp3',
+  voice_blina:       'audio/voice/voice_blina.mp3',
+  sound_unlock:      'audio/sfx/sound_unlock.mp3',
+  ambient_space:     'audio/ambient/ambient_space.mp3',
+  music_level3:      'audio/music/music_level3.mp3',
+  sound_connect:     'audio/sfx/sound_connect.mp3',
+  sound_error:       'audio/sfx/sound_error.mp3',
+  voice_wow:         'audio/voice/voice_wow.mp3',
+  ambient_heartbeat: 'audio/ambient/ambient_heartbeat.mp3',
+  music_level4:      'audio/music/music_level4.mp3',
+  voice_ouch:        'audio/voice/voice_ouch.mp3',
+  sound_victory:     'audio/sfx/sound_victory.mp3',
+  ambient_crickets:  'audio/ambient/ambient_crickets.mp3',
+  music_level5:      'audio/music/music_level5.mp3',
+  voice_iamhere:     'audio/voice/voice_iamhere.mp3',
+  sound_meow:        'audio/sfx/sound_meow.mp3'
+};
+
+const LERP_CURSOR    = 0.15;
+const FADE_DURATION  = 1500;
+const ROMAN_NUMERALS = ['', 'I', 'II', 'III', 'IV', 'V'];
+
+// ============================================================
+// UTILITY FUNCTIONS
+// ============================================================
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+function dist(x1, y1, x2, y2) { return Math.sqrt((x2-x1)**2 + (y2-y1)**2); }
+function rand(a, b) { return a + Math.random() * (b - a); }
+function randInt(a, b) { return Math.floor(a + Math.random() * (b - a + 1)); }
+function easeInOut(t) { return t < 0.5 ? 2*t*t : -1+(4-2*t)*t; }
+function easeOut(t) { return 1 - (1-t) * (1-t); }
+function easeOutBounce(t) {
+  if (t < 1/2.75) return 7.5625*t*t;
+  else if (t < 2/2.75) return 7.5625*(t-=1.5/2.75)*t+0.75;
+  else if (t < 2.5/2.75) return 7.5625*(t-=2.25/2.75)*t+0.9375;
+  else return 7.5625*(t-=2.625/2.75)*t+0.984375;
+}
+
+function pointSegDist(px, py, x1, y1, x2, y2) {
+  const dx = x2-x1, dy = y2-y1;
+  const len2 = dx*dx + dy*dy;
+  if (len2 === 0) return dist(px, py, x1, y1);
+  let t = ((px-x1)*dx + (py-y1)*dy) / len2;
+  t = clamp(t, 0, 1);
+  return dist(px, py, x1+t*dx, y1+t*dy);
+}
+
+function ccw(ax, ay, bx, by, cx, cy) {
+  return (bx-ax)*(cy-ay) - (by-ay)*(cx-ax);
+}
+
+function segmentsIntersect(p1x,p1y,p2x,p2y,p3x,p3y,p4x,p4y) {
+  const d1 = ccw(p3x,p3y,p4x,p4y,p1x,p1y);
+  const d2 = ccw(p3x,p3y,p4x,p4y,p2x,p2y);
+  const d3 = ccw(p1x,p1y,p2x,p2y,p3x,p3y);
+  const d4 = ccw(p1x,p1y,p2x,p2y,p4x,p4y);
+  if (((d1>0&&d2<0)||(d1<0&&d2>0)) && ((d3>0&&d4<0)||(d3<0&&d4>0))) return true;
+  return false;
+}
+
+function hexToRgb(hex) {
+  const r = parseInt(hex.slice(1,3),16);
+  const g = parseInt(hex.slice(3,5),16);
+  const b = parseInt(hex.slice(5,7),16);
+  return {r,g,b};
+}
+
+function lerpColor(c1, c2, t) {
+  return {
+    r: Math.round(lerp(c1.r, c2.r, t)),
+    g: Math.round(lerp(c1.g, c2.g, t)),
+    b: Math.round(lerp(c1.b, c2.b, t))
+  };
+}
+
+// ============================================================
+// AUDIO ENGINE — с поддержкой файлов + синтез-fallback
+// ============================================================
+class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.initialized = false;
+    // Хранилище загруженных AudioBuffer
+    this.buffers = {};
+    // Хранилище активных loop-источников { sourceNode, gainNode }
+    this.loopSources = {};
+    // Флаги успешной загрузки
+    this.loaded = {};
+    // Определяем, работаем ли через file:// протокол
+    this._isFileProtocol = (window.location.protocol === 'file:');
+  }
+
+  init() {
+    if (this.initialized) return;
+    try {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.connect(this.ctx.destination);
+      this.initialized = true;
+      // Начинаем загрузку всех файлов (только если не file://)
+      if (!this._isFileProtocol) {
+        this._loadAllSounds();
+      }
+    } catch(e) {
+      // AudioContext недоступен — работаем без звука
+    }
+  }
+
+  // Загрузка всех звуков из AUDIO_PATHS
+  _loadAllSounds() {
+    for (const [key, path] of Object.entries(AUDIO_PATHS)) {
+      this._loadSound(key, path);
+    }
+  }
+
+  // Загрузка одного звука
+  _loadSound(key, path) {
+    if (!this.ctx) { this.loaded[key] = false; return; }
+    try {
+      fetch(path).then(response => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.arrayBuffer();
+      }).then(arrayBuffer => {
+        return this.ctx.decodeAudioData(arrayBuffer);
+      }).then(audioBuffer => {
+        this.buffers[key] = audioBuffer;
+        this.loaded[key] = true;
+      }).catch(() => {
+        this.loaded[key] = false;
+      });
+    } catch(e) {
+      this.loaded[key] = false;
+    }
+  }
+
+  // Проверить загружен ли файл
+  _hasFile(key) {
+    return this.loaded[key] === true && this.buffers[key];
+  }
+
+  // Воспроизвести загруженный файл (one-shot)
+  _playFile(key, volume) {
+    if (volume === undefined) volume = 1.0;
+    if (!this.initialized || !this._hasFile(key)) return false;
+    try {
+      var source = this.ctx.createBufferSource();
+      source.buffer = this.buffers[key];
+      var gain = this.ctx.createGain();
+      gain.gain.value = volume;
+      source.connect(gain);
+      gain.connect(this.masterGain);
+      source.start(0);
+      return true;
+    } catch(e) {
+      return false;
+    }
+  }
+
+  // Запустить loop из файла
+  _startLoop(key, volume, fadeIn) {
+    if (volume === undefined) volume = 1.0;
+    if (fadeIn === undefined) fadeIn = 2;
+    if (!this.initialized || !this._hasFile(key)) return false;
+    // Остановить предыдущий loop с тем же ключом
+    this._stopLoop(key);
+    try {
+      var source = this.ctx.createBufferSource();
+      source.buffer = this.buffers[key];
+      source.loop = true;
+      var gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0, this.ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(volume, this.ctx.currentTime + fadeIn);
+      source.connect(gain);
+      gain.connect(this.masterGain);
+      source.start(0);
+      this.loopSources[key] = { source: source, gain: gain, volume: volume };
+      return true;
+    } catch(e) {
+      return false;
+    }
+  }
+
+  // Остановить loop
+  _stopLoop(key, fadeOut) {
+    if (fadeOut === undefined) fadeOut = 1.5;
+    var loop = this.loopSources[key];
+    if (!loop) return;
+    try {
+      loop.gain.gain.cancelScheduledValues(this.ctx.currentTime);
+      loop.gain.gain.setValueAtTime(loop.gain.gain.value, this.ctx.currentTime);
+      loop.gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + fadeOut);
+      loop.source.stop(this.ctx.currentTime + fadeOut + 0.1);
+    } catch(e) {}
+    delete this.loopSources[key];
+  }
+
+  // ============================================
+  // Синтез-fallback (осциллятор)
+  // ============================================
+  _createOscTone(freq, duration, volume, type) {
+    if (volume === undefined) volume = 0.1;
+    if (type === undefined) type = 'sine';
+    if (!this.initialized || !this.ctx) return;
+    try {
+      var osc = this.ctx.createOscillator();
+      var gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0, this.ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(volume, this.ctx.currentTime + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(this.ctx.currentTime);
+      osc.stop(this.ctx.currentTime + duration);
+    } catch(e) {}
+  }
+
+  // ============================================
+  // Публичные методы — пробуют файл, иначе синтез
+  // ============================================
+
+  playStartSound() {
+    if (!this.initialized) return;
+    if (this._playFile('sound_start', 0.6)) return;
+    this._createOscTone(65, 3.0, 0.15, 'sine');
+    this._createOscTone(130, 2.5, 0.08, 'sine');
+    this._createOscTone(195, 2.0, 0.04, 'triangle');
+  }
+
+  playHealSound(index) {
+    if (index === undefined) index = 0;
+    if (!this.initialized) return;
+    if (this._playFile('sound_heal', 0.5)) return;
+    var freqs = [523, 587, 659, 698, 784];
+    var f = freqs[index % freqs.length];
+    this._createOscTone(f, 0.8, 0.08, 'sine');
+    this._createOscTone(f * 1.5, 0.6, 0.04, 'sine');
+    var self = this;
+    setTimeout(function() { self._createOscTone(f * 2, 0.5, 0.03, 'sine'); }, 100);
+  }
+
+  playPurrSound() {
+    if (!this.initialized) return;
+    if (this._playFile('voice_purr', 0.6)) return;
+    var self = this;
+    for (var i = 0; i < 8; i++) {
+      (function(idx) {
+        setTimeout(function() { self._createOscTone(rand(60,100), 0.3, 0.04, 'sine'); }, idx * 150);
+      })(i);
+    }
+  }
+
+  playClickSound() {
+    if (!this.initialized) return;
+    if (this._playFile('sound_click', 0.4)) return;
+    this._createOscTone(800, 0.05, 0.06, 'square');
+    this._createOscTone(1200, 0.03, 0.03, 'square');
+  }
+
+  playErrorSound() {
+    if (!this.initialized) return;
+    if (this._playFile('sound_error', 0.5)) return;
+    this._createOscTone(200, 0.3, 0.08, 'sawtooth');
+    this._createOscTone(150, 0.4, 0.06, 'sawtooth');
+  }
+
+  playUnlockSound() {
+    if (!this.initialized) return;
+    if (this._playFile('sound_unlock', 0.6)) return;
+    var notes = [392, 494, 587, 784];
+    var self = this;
+    notes.forEach(function(f, i) {
+      setTimeout(function() { self._createOscTone(f, 0.5, 0.07, 'sine'); }, i * 120);
+    });
+  }
+
+  playConnectSound() {
+    if (!this.initialized) return;
+    if (this._playFile('sound_connect', 0.5)) return;
+    this._createOscTone(440, 0.3, 0.06, 'sine');
+    var self = this;
+    setTimeout(function() { self._createOscTone(660, 0.3, 0.05, 'sine'); }, 80);
+  }
+
+  playVictorySound() {
+    if (!this.initialized) return;
+    if (this._playFile('sound_victory', 0.6)) return;
+    var notes = [262, 330, 392, 523, 659, 784];
+    var self = this;
+    notes.forEach(function(f, i) {
+      setTimeout(function() { self._createOscTone(f, 0.8 - i*0.1, 0.06, 'sine'); }, i * 100);
+    });
+  }
+
+  playOuchSound() {
+    if (!this.initialized) return;
+    if (this._playFile('voice_ouch', 0.5)) return;
+    this._createOscTone(300, 0.15, 0.08, 'square');
+    this._createOscTone(250, 0.2, 0.06, 'square');
+  }
+
+  playMeowSound() {
+    if (!this.initialized) return;
+    if (this._playFile('sound_meow', 0.5)) return;
+    this._createOscTone(600, 0.15, 0.04, 'sine');
+    var self = this;
+    setTimeout(function() { self._createOscTone(800, 0.2, 0.05, 'sine'); }, 100);
+    setTimeout(function() { self._createOscTone(650, 0.3, 0.04, 'sine'); }, 200);
+  }
+
+  playBlinaSound() {
+    if (!this.initialized) return;
+    this._playFile('voice_blina', 0.5);
+  }
+
+  playWowSound() {
+    if (!this.initialized) return;
+    this._playFile('voice_wow', 0.5);
+  }
+
+  playIAmHereSound() {
+    if (!this.initialized) return;
+    this._playFile('voice_iamhere', 0.5);
+  }
+
+  // ============================================
+  // Ambient / Music loops — файл или синтез
+  // ============================================
+
+  startRain(volume) {
+    if (volume === undefined) volume = 0.04;
+    if (!this.initialized) return;
+    if (this._startLoop('ambient_rain', volume)) return;
+    // Синтез-fallback
+    this._stopSynthRain();
+    try {
+      var bufferSize = this.ctx.sampleRate * 2;
+      var buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      var data = buffer.getChannelData(0);
+      for (var i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * 0.5;
+      }
+      this._synthRainSource = this.ctx.createBufferSource();
+      this._synthRainSource.buffer = buffer;
+      this._synthRainSource.loop = true;
+      var filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 3000;
+      filter.Q.value = 0.5;
+      this._synthRainGain = this.ctx.createGain();
+      this._synthRainGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      this._synthRainGain.gain.linearRampToValueAtTime(volume, this.ctx.currentTime + 2);
+      this._synthRainSource.connect(filter);
+      filter.connect(this._synthRainGain);
+      this._synthRainGain.connect(this.masterGain);
+      this._synthRainSource.start();
+    } catch(e) {}
+  }
+
+  stopRain() {
+    this._stopLoop('ambient_rain');
+    this._stopSynthRain();
+  }
+
+  _stopSynthRain() {
+    if (this._synthRainSource) {
+      try {
+        this._synthRainGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this._synthRainGain.gain.setValueAtTime(this._synthRainGain.gain.value, this.ctx.currentTime);
+        this._synthRainGain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 1.5);
+        this._synthRainSource.stop(this.ctx.currentTime + 2);
+      } catch(e) {}
+      this._synthRainSource = null;
+    }
+  }
+
+  startWind(volume) {
+    if (volume === undefined) volume = 0.03;
+    if (!this.initialized) return;
+    if (this._startLoop('ambient_wind', volume)) return;
+    // Синтез-fallback
+    this._stopSynthWind();
+    try {
+      var bufferSize = this.ctx.sampleRate * 2;
+      var buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      var data = buffer.getChannelData(0);
+      for (var i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1);
+      }
+      this._synthWindSource = this.ctx.createBufferSource();
+      this._synthWindSource.buffer = buffer;
+      this._synthWindSource.loop = true;
+      var filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 800;
+      filter.Q.value = 1;
+      this._synthWindGain = this.ctx.createGain();
+      this._synthWindGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      this._synthWindGain.gain.linearRampToValueAtTime(volume, this.ctx.currentTime + 2);
+      this._synthWindSource.connect(filter);
+      filter.connect(this._synthWindGain);
+      this._synthWindGain.connect(this.masterGain);
+      this._synthWindSource.start();
+    } catch(e) {}
+  }
+
+  stopWind() {
+    this._stopLoop('ambient_wind');
+    this._stopSynthWind();
+  }
+
+  _stopSynthWind() {
+    if (this._synthWindSource) {
+      try {
+        this._synthWindGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this._synthWindGain.gain.setValueAtTime(this._synthWindGain.gain.value, this.ctx.currentTime);
+        this._synthWindGain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 1.5);
+        this._synthWindSource.stop(this.ctx.currentTime + 2);
+      } catch(e) {}
+      this._synthWindSource = null;
+    }
+  }
+
+  startHeartbeat(volume) {
+    if (volume === undefined) volume = 0.06;
+    if (!this.initialized) return;
+    if (this._startLoop('ambient_heartbeat', volume)) return;
+    // Синтез-fallback
+    this._stopSynthHeartbeat();
+    var self = this;
+    this._synthHbInterval = setInterval(function() {
+      self._createOscTone(50, 0.15, volume, 'sine');
+      setTimeout(function() { self._createOscTone(45, 0.12, volume * 0.7, 'sine'); }, 180);
+    }, 1000);
+  }
+
+  stopHeartbeat() {
+    this._stopLoop('ambient_heartbeat');
+    this._stopSynthHeartbeat();
+  }
+
+  _stopSynthHeartbeat() {
+    if (this._synthHbInterval) { clearInterval(this._synthHbInterval); this._synthHbInterval = null; }
+  }
+
+  startCrickets(volume) {
+    if (volume === undefined) volume = 0.02;
+    if (!this.initialized) return;
+    if (this._startLoop('ambient_crickets', volume)) return;
+    // Синтез-fallback
+    this._stopSynthCrickets();
+    var self = this;
+    this._synthCricketInterval = setInterval(function() {
+      if (Math.random() < 0.5) {
+        var f = rand(4000, 6000);
+        var count = randInt(3,6);
+        for (var i = 0; i < count; i++) {
+          (function(idx) {
+            setTimeout(function() { self._createOscTone(f, 0.04, volume, 'sine'); }, idx * 60);
+          })(i);
+        }
+      }
+    }, 800);
+  }
+
+  stopCrickets() {
+    this._stopLoop('ambient_crickets');
+    this._stopSynthCrickets();
+  }
+
+  _stopSynthCrickets() {
+    if (this._synthCricketInterval) { clearInterval(this._synthCricketInterval); this._synthCricketInterval = null; }
+  }
+
+  // Ambient drone — всегда синтез (нет файла для дрона)
+  startAmbientDrone(baseFreq, volume) {
+    if (baseFreq === undefined) baseFreq = 55;
+    if (volume === undefined) volume = 0.03;
+    if (!this.initialized) return;
+    this.stopAmbientDrone();
+    this._droneOscs = [];
+    var freqs = [baseFreq, baseFreq * 1.5, baseFreq * 2, baseFreq * 3];
+    var vols = [volume, volume * 0.5, volume * 0.3, volume * 0.2];
+    var self = this;
+    freqs.forEach(function(f, i) {
+      try {
+        var osc = self.ctx.createOscillator();
+        var gain = self.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = f;
+        gain.gain.setValueAtTime(0, self.ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(vols[i], self.ctx.currentTime + 2);
+        osc.connect(gain);
+        gain.connect(self.masterGain);
+        osc.start();
+        self._droneOscs.push({ osc: osc, gain: gain, vol: vols[i] });
+      } catch(e) {}
+    });
+  }
+
+  stopAmbientDrone() {
+    if (this._droneOscs) {
+      var self = this;
+      this._droneOscs.forEach(function(d) {
+        try {
+          d.gain.gain.cancelScheduledValues(self.ctx.currentTime);
+          d.gain.gain.setValueAtTime(d.gain.gain.value, self.ctx.currentTime);
+          d.gain.gain.linearRampToValueAtTime(0, self.ctx.currentTime + 1.5);
+          d.osc.stop(self.ctx.currentTime + 2);
+        } catch(e) {}
+      });
+      this._droneOscs = null;
+    }
+  }
+
+  // Music loops для уровней
+  startMusic(levelNum, volume) {
+    if (volume === undefined) volume = 0.3;
+    if (!this.initialized) return;
+    var key = 'music_level' + levelNum;
+    this._startLoop(key, volume);
+  }
+
+  stopMusic(levelNum) {
+    var key = 'music_level' + levelNum;
+    this._stopLoop(key);
+  }
+
+  // Space ambient
+  startSpace(volume) {
+    if (volume === undefined) volume = 0.03;
+    if (!this.initialized) return;
+    this._startLoop('ambient_space', volume);
+  }
+
+  stopSpace() {
+    this._stopLoop('ambient_space');
+  }
+
+  // Stop everything
+  stopAll() {
+    this.stopAmbientDrone();
+    this.stopRain();
+    this.stopWind();
+    this.stopHeartbeat();
+    this.stopCrickets();
+    this.stopSpace();
+    for (var i = 1; i <= 5; i++) this.stopMusic(i);
+    // Остановить все loop-источники
+    var keys = Object.keys(this.loopSources);
+    for (var k = 0; k < keys.length; k++) {
+      this._stopLoop(keys[k]);
+    }
+  }
+}
+
+// ============================================================
+// PARTICLE SYSTEM
+// ============================================================
+class Particle {
+  constructor(x, y, config) {
+    this.x = x;
+    this.y = y;
+    this.vx = (Math.random() - 0.5) * (config.spread || 2) * (config.speed || 1);
+    this.vy = -Math.random() * (config.speed || 1) + (config.vy || 0);
+    this.life = config.lifetime || 1;
+    this.maxLife = this.life;
+    this.size = config.size || 3;
+    this.color = config.color || '#ffffff';
+    this.gravity = config.gravity || 0;
+    this.fadeOut = config.fadeOut !== false;
+    this.shape = config.shape || 'circle';
+    this.rotation = Math.random() * Math.PI * 2;
+    this.rotSpeed = (Math.random() - 0.5) * 2;
+  }
+
+  update(dt) {
+    this.vy += this.gravity * dt;
+    this.x += this.vx;
+    this.y += this.vy;
+    this.life -= dt;
+    this.rotation += this.rotSpeed * dt;
+  }
+
+  draw(ctx) {
+    var alpha = this.fadeOut ? clamp(this.life / this.maxLife, 0, 1) : 1;
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.rotation);
+
+    var rgb = this.color;
+    ctx.fillStyle = rgb;
+    ctx.shadowColor = rgb;
+    ctx.shadowBlur = this.size * 2;
+
+    switch(this.shape) {
+      case 'circle':
+        ctx.beginPath();
+        ctx.arc(0, 0, this.size * (0.3 + 0.7 * alpha), 0, Math.PI*2);
+        ctx.fill();
+        break;
+      case 'spark':
+        ctx.beginPath();
+        ctx.moveTo(-this.size, 0);
+        ctx.lineTo(0, -this.size * 0.3);
+        ctx.lineTo(this.size, 0);
+        ctx.lineTo(0, this.size * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      case 'petal':
+        ctx.beginPath();
+        ctx.ellipse(0, 0, this.size, this.size * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case 'snowflake':
+        ctx.fillRect(-this.size/2, -this.size/2, this.size, this.size);
+        break;
+      default:
+        ctx.beginPath();
+        ctx.arc(0, 0, this.size, 0, Math.PI*2);
+        ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  get dead() { return this.life <= 0; }
+}
+
+class ParticleSystem {
+  constructor() {
+    this.particles = [];
+  }
+
+  spawn(x, y, count, config) {
+    for (var i = 0; i < count; i++) {
+      this.particles.push(new Particle(
+        x + (Math.random()-0.5) * (config.spawnRadius || 0),
+        y + (Math.random()-0.5) * (config.spawnRadius || 0),
+        config
+      ));
+    }
+  }
+
+  update(dt) {
+    for (var i = this.particles.length - 1; i >= 0; i--) {
+      this.particles[i].update(dt);
+      if (this.particles[i].dead) {
+        this.particles.splice(i, 1);
+      }
+    }
+  }
+
+  draw(ctx) {
+    for (var i = 0; i < this.particles.length; i++) {
+      this.particles[i].draw(ctx);
+    }
+  }
+
+  clear() {
+    this.particles = [];
+  }
+}
+
+// ============================================================
+// MAIN GAME CONTROLLER
+// ============================================================
+var canvas = document.getElementById('gameCanvas');
+var ctx = canvas.getContext('2d');
+var fadeOverlay = document.getElementById('fade-overlay');
+var cursorEl = document.getElementById('custom-cursor');
+var hintEl = document.getElementById('hint-text');
+var easterEggEl = document.getElementById('easter-egg');
+var levelIndicator = document.getElementById('level-indicator');
+var uiText = document.getElementById('ui-text');
+
+var W, H, dpr;
+var mouseX = 0, mouseY = 0;
+var cursorX = 0, cursorY = 0;
+var mouseDown = false;
+var currentLevel = 0;
+var activeLevel = null;
+var lastTime = 0;
+var globalTime = 0;
+var lastActionTime = 0;
+var cursorPulse = false;
+
+var audio = new AudioEngine();
+var particles = new ParticleSystem();
+
+// ============================================================
+// CANVAS SETUP & RESIZE
+// ============================================================
+function resizeCanvas() {
+  dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (activeLevel && activeLevel.resize) activeLevel.resize(W, H);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// ============================================================
+// INPUT HANDLING
+// ============================================================
+function getEventPos(e) {
+  if (e.touches && e.touches.length > 0) {
+    return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }
+  return { x: e.clientX, y: e.clientY };
+}
+
+window.addEventListener('mousemove', function(e) {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+  lastActionTime = globalTime;
+});
+
+window.addEventListener('mousedown', function(e) {
+  mouseDown = true;
+  lastActionTime = globalTime;
+  if (activeLevel && activeLevel.onMouseDown) activeLevel.onMouseDown(e.clientX, e.clientY);
+});
+
+window.addEventListener('mouseup', function(e) {
+  mouseDown = false;
+  lastActionTime = globalTime;
+  if (activeLevel && activeLevel.onMouseUp) activeLevel.onMouseUp(e.clientX, e.clientY);
+});
+
+window.addEventListener('touchstart', function(e) {
+  e.preventDefault();
+  var p = getEventPos(e);
+  mouseX = p.x; mouseY = p.y;
+  mouseDown = true;
+  lastActionTime = globalTime;
+  if (activeLevel && activeLevel.onMouseDown) activeLevel.onMouseDown(p.x, p.y);
+}, { passive: false });
+
+window.addEventListener('touchmove', function(e) {
+  e.preventDefault();
+  var p = getEventPos(e);
+  mouseX = p.x; mouseY = p.y;
+  lastActionTime = globalTime;
+}, { passive: false });
+
+window.addEventListener('touchend', function(e) {
+  e.preventDefault();
+  mouseDown = false;
+  lastActionTime = globalTime;
+  if (activeLevel && activeLevel.onMouseUp) activeLevel.onMouseUp(mouseX, mouseY);
+}, { passive: false });
+
+// ============================================================
+// FADE OVERLAY & LEVEL SWITCHING
+// ============================================================
+var switchingLevel = false;
+
+function fadeIn(duration) {
+  if (duration === undefined) duration = FADE_DURATION;
+  return new Promise(function(resolve) {
+    fadeOverlay.style.transition = 'opacity ' + duration + 'ms ease-in-out';
+    fadeOverlay.style.opacity = '1';
+    setTimeout(resolve, duration);
+  });
+}
+
+function fadeOut(duration) {
+  if (duration === undefined) duration = FADE_DURATION;
+  return new Promise(function(resolve) {
+    fadeOverlay.style.transition = 'opacity ' + duration + 'ms ease-in-out';
+    fadeOverlay.style.opacity = '0';
+    setTimeout(resolve, duration);
+  });
+}
+
+async function switchLevel(nextLevel) {
+  if (switchingLevel) return;
+  switchingLevel = true;
+
+  await fadeIn();
+  
+  if (activeLevel && activeLevel.destroy) activeLevel.destroy();
+  particles.clear();
+  hintEl.style.opacity = '0';
+  uiText.textContent = '';
+  
+  currentLevel = nextLevel;
+  levelIndicator.textContent = ROMAN_NUMERALS[nextLevel] || '';
+  
+  switch(nextLevel) {
+    case 0: activeLevel = new Level0(); break;
+    case 1: activeLevel = new Level1(); break;
+    case 2: activeLevel = new Level2(); break;
+    case 3: activeLevel = new Level3(); break;
+    case 4: activeLevel = new Level4(); break;
+    case 5: activeLevel = new Level5(); break;
+  }
+  
+  if (activeLevel && activeLevel.resize) activeLevel.resize(W, H);
+  lastActionTime = globalTime;
+  
+  await fadeOut();
+  switchingLevel = false;
+}
+
+// ============================================================
+// LEVEL 0: PRELOADER / START SCREEN
+// ============================================================
+class Level0 {
+  constructor() {
+    this.pulsePhase = 0;
+    this.pointRadius = 4;
+    this.hovered = false;
+    this.expanding = false;
+    this.expandRadius = 4;
+    this.expandAlpha = 1;
+    this.rings = [];
+    this.transitioned = false;
+  }
+
+  resize(w, h) {}
+
+  onMouseDown(mx, my) {
+    var cx = W/2, cy = H/2;
+    if (dist(mx, my, cx, cy) < 60) {
+      this.expanding = true;
+      audio.init();
+      audio.playStartSound();
+    }
+  }
+
+  onMouseUp() {}
+
+  update(dt) {
+    this.pulsePhase += dt * 2;
+    var cx = W/2, cy = H/2;
+    this.hovered = dist(mouseX, mouseY, cx, cy) < 60;
+    
+    if (this.hovered && !this.expanding) {
+      this.pointRadius = lerp(this.pointRadius, 8, 0.05);
+      if (Math.random() < 0.02) {
+        this.rings.push({ r: 8, alpha: 0.6, maxR: 80 });
+      }
+    } else if (!this.expanding) {
+      this.pointRadius = lerp(this.pointRadius, 4 + Math.sin(this.pulsePhase) * 1.5, 0.1);
+    }
+
+    for (var i = this.rings.length - 1; i >= 0; i--) {
+      this.rings[i].r += dt * 40;
+      this.rings[i].alpha -= dt * 0.8;
+      if (this.rings[i].alpha <= 0) this.rings.splice(i, 1);
+    }
+
+    if (this.expanding) {
+      this.expandRadius += dt * Math.max(300, this.expandRadius * 3);
+      if (this.expandRadius > Math.max(W, H) * 1.5) {
+        this.expandAlpha -= dt * 0.8;
+        if (this.expandAlpha <= 0 && !this.transitioned) {
+          this.transitioned = true;
+          this.expanding = false;
+          switchLevel(1);
+        }
+      }
+    }
+
+    if (this.hovered) cursorPulse = true;
+    else cursorPulse = false;
+  }
+
+  draw(drawCtx) {
+    drawCtx.fillStyle = '#050505';
+    drawCtx.fillRect(0, 0, W, H);
+
+    var cx = W/2, cy = H/2;
+
+    if (this.expanding) {
+      var grad = drawCtx.createRadialGradient(cx, cy, 0, cx, cy, this.expandRadius);
+      grad.addColorStop(0, 'rgba(255,255,255,' + clamp(this.expandAlpha, 0, 1) + ')');
+      grad.addColorStop(0.7, 'rgba(255,255,255,' + clamp(this.expandAlpha * 0.5, 0, 1) + ')');
+      grad.addColorStop(1, 'transparent');
+      drawCtx.fillStyle = grad;
+      drawCtx.fillRect(0, 0, W, H);
+      return;
+    }
+
+    for (var i = 0; i < this.rings.length; i++) {
+      var ring = this.rings[i];
+      drawCtx.beginPath();
+      drawCtx.arc(cx, cy, ring.r, 0, Math.PI*2);
+      drawCtx.strokeStyle = 'rgba(255,255,255,' + (ring.alpha * 0.3) + ')';
+      drawCtx.lineWidth = 1;
+      drawCtx.stroke();
+    }
+
+    var glow = drawCtx.createRadialGradient(cx, cy, 0, cx, cy, this.pointRadius * 8);
+    glow.addColorStop(0, 'rgba(255,255,255,' + (0.3 + Math.sin(this.pulsePhase) * 0.1) + ')');
+    glow.addColorStop(0.3, 'rgba(200,200,220,0.1)');
+    glow.addColorStop(1, 'transparent');
+    drawCtx.fillStyle = glow;
+    drawCtx.fillRect(cx - 100, cy - 100, 200, 200);
+
+    drawCtx.beginPath();
+    drawCtx.arc(cx, cy, this.pointRadius, 0, Math.PI*2);
+    drawCtx.fillStyle = 'rgba(255,255,255,' + (0.8 + Math.sin(this.pulsePhase) * 0.2) + ')';
+    drawCtx.shadowColor = '#ffffff';
+    drawCtx.shadowBlur = 20;
+    drawCtx.fill();
+    drawCtx.shadowBlur = 0;
+
+    drawCtx.font = 'italic ' + clamp(W*0.018, 13, 20) + "px 'Cormorant Garamond', serif";
+    drawCtx.fillStyle = 'rgba(200,190,180,' + (0.3 + Math.sin(this.pulsePhase * 0.5) * 0.1) + ')';
+    drawCtx.textAlign = 'center';
+    drawCtx.fillText('Нажми, чтобы начать', cx, cy + 60);
+  }
+
+  destroy() {}
+}
+
+// ============================================================
+// LEVEL 1: NIGHT SUPPORT
+// ============================================================
+class Level1 {
+  constructor() {
+    this.collected = 0;
+    this.totalOrbs = 5;
+    this.orbColors = ['#ffd700', '#87ceeb', '#b39ddb', '#80cbc4', '#f48fb1'];
+    this.orbs = [];
+    this.catColor = { r: 42, g: 31, b: 61 };
+    this.catTargetColor = { r: 42, g: 31, b: 61 };
+    this.catBreath = 0;
+    this.dragging = null;
+    this.awake = false;
+    this.awakeTimer = 0;
+    this.bubbleScale = 0;
+    this.flowerGrowth = 0;
+    this.auraRadius = 30;
+    this.victory = false;
+    this.victoryTimer = 0;
+    this.transitioned = false;
+
+    this.raindrops = [];
+    for (var i = 0; i < 200; i++) {
+      this.raindrops.push(this._createRaindrop());
+    }
+
+    this._initOrbs();
+
+    audio.startRain(0.03);
+    audio.startAmbientDrone(55, 0.02);
+    audio.startMusic(1, 0.15);
+  }
+
+  _createRaindrop() {
+    return {
+      x: rand(0, W), y: rand(-H, 0),
+      speed: rand(300, 600), length: rand(8, 20),
+      opacity: rand(0.1, 0.3), angle: rand(0.08, 0.15)
+    };
+  }
+
+  _initOrbs() {
+    this.orbs = [];
+    var positions = [
+      { x: 0.12, y: 0.2 }, { x: 0.88, y: 0.15 },
+      { x: 0.08, y: 0.75 }, { x: 0.92, y: 0.8 },
+      { x: 0.85, y: 0.5 }
+    ];
+    for (var i = 0; i < this.totalOrbs; i++) {
+      this.orbs.push({
+        x: positions[i].x * W, y: positions[i].y * H,
+        homeX: positions[i].x * W, homeY: positions[i].y * H,
+        radius: rand(18, 25), color: this.orbColors[i],
+        phase: rand(0, Math.PI*2), collected: false,
+        scale: 1, glowing: false
+      });
+    }
+  }
+
+  resize(w, h) {
+    var positions = [
+      { x: 0.12, y: 0.2 }, { x: 0.88, y: 0.15 },
+      { x: 0.08, y: 0.75 }, { x: 0.92, y: 0.8 },
+      { x: 0.85, y: 0.5 }
+    ];
+    var self = this;
+    this.orbs.forEach(function(orb, i) {
+      if (!orb.collected && self.dragging === null) {
+        orb.homeX = positions[i].x * w;
+        orb.homeY = positions[i].y * h;
+        orb.x = orb.homeX;
+        orb.y = orb.homeY;
+      }
+    });
+  }
+
+  onMouseDown(mx, my) {
+    if (this.victory) return;
+    for (var i = this.orbs.length - 1; i >= 0; i--) {
+      var orb = this.orbs[i];
+      if (!orb.collected && dist(mx, my, orb.x, orb.y) < orb.radius + 15) {
+        this.dragging = i;
+        orb.glowing = true;
+        break;
+      }
+    }
+  }
+
+  onMouseUp(mx, my) {
+    if (this.dragging === null) return;
+    var orb = this.orbs[this.dragging];
+    var catX = W/2, catY = H/2;
+    
+    if (dist(orb.x, orb.y, catX, catY) < 100) {
+      orb.collected = true;
+      this.collected++;
+      
+      particles.spawn(orb.x, orb.y, 20, {
+        color: orb.color, size: 3, speed: 2, lifetime: 0.8,
+        gravity: -0.5, spread: 4, fadeOut: true, shape: 'circle'
+      });
+
+      var t = this.collected / this.totalOrbs;
+      this.catTargetColor = lerpColor({r:42,g:31,b:61}, {r:92,g:75,b:138}, t);
+      this.auraRadius = 30 + t * 40;
+
+      audio.playHealSound(this.collected - 1);
+
+      if (this.collected >= this.totalOrbs) {
+        this.victory = true;
+        this.victoryTimer = 0;
+      }
+    } else {
+      orb.glowing = false;
+    }
+    this.dragging = null;
+  }
+
+  update(dt) {
+    this.catBreath += dt * 1.5;
+    
+    this.catColor.r = lerp(this.catColor.r, this.catTargetColor.r, dt * 2);
+    this.catColor.g = lerp(this.catColor.g, this.catTargetColor.g, dt * 2);
+    this.catColor.b = lerp(this.catColor.b, this.catTargetColor.b, dt * 2);
+
+    for (var d = 0; d < this.raindrops.length; d++) {
+      var drop = this.raindrops[d];
+      drop.y += drop.speed * dt;
+      drop.x += drop.angle * drop.speed * dt;
+      if (drop.y > H) {
+        if (Math.random() < 0.1) {
+          particles.spawn(drop.x, H, 2, {
+            color: 'rgba(150,180,220,0.4)', size: 1, speed: 0.5,
+            lifetime: 0.3, gravity: 2, spread: 1, fadeOut: true, shape: 'circle'
+          });
+        }
+        drop.y = rand(-20, 0);
+        drop.x = rand(0, W);
+      }
+    }
+
+    for (var i = 0; i < this.orbs.length; i++) {
+      var orb = this.orbs[i];
+      if (orb.collected) continue;
+      orb.phase += dt;
+
+      if (this.dragging === i) {
+        orb.x = lerp(orb.x, mouseX, 0.2);
+        orb.y = lerp(orb.y, mouseY, 0.2);
+        orb.scale = lerp(orb.scale, 1.2, 0.1);
+        if (Math.random() < 0.3) {
+          particles.spawn(orb.x, orb.y, 1, {
+            color: orb.color, size: 2, speed: 0.3, lifetime: 0.5,
+            gravity: 0, spread: 1, fadeOut: true, shape: 'circle'
+          });
+        }
+      } else {
+        orb.x = lerp(orb.x, orb.homeX + Math.sin(orb.phase) * 5, 0.05);
+        orb.y = lerp(orb.y, orb.homeY + Math.cos(orb.phase * 0.7) * 5, 0.05);
+        orb.scale = lerp(orb.scale, 1, 0.1);
+      }
+    }
+
+    if (this.victory) {
+      this.victoryTimer += dt;
+      if (this.victoryTimer > 0.5 && !this.awake) {
+        this.awake = true;
+        audio.playPurrSound();
+      }
+      if (this.awake) {
+        this.bubbleScale = lerp(this.bubbleScale, 1, 0.03);
+        this.flowerGrowth = Math.min(1, this.flowerGrowth + dt * 0.5);
+      }
+      if (this.victoryTimer > 4 && !this.transitioned) {
+        this.transitioned = true;
+        switchLevel(2);
+      }
+    }
+
+    particles.update(dt);
+
+    uiText.textContent = 'Варды: ' + this.collected + '/' + this.totalOrbs;
+
+    if (globalTime - lastActionTime > 15 && !this.victory) {
+      hintEl.textContent = 'Перетащи сферы света к существу в центре';
+      hintEl.style.opacity = '1';
+    } else {
+      hintEl.style.opacity = '0';
+    }
+  }
+
+  draw(drawCtx) {
+    var bgGrad = drawCtx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#0a0e1a');
+    bgGrad.addColorStop(1, '#141b2d');
+    drawCtx.fillStyle = bgGrad;
+    drawCtx.fillRect(0, 0, W, H);
+
+    drawCtx.strokeStyle = 'rgba(150,180,220,0.25)';
+    drawCtx.lineWidth = 1;
+    for (var d = 0; d < this.raindrops.length; d++) {
+      var drop = this.raindrops[d];
+      drawCtx.beginPath();
+      drawCtx.moveTo(drop.x, drop.y);
+      drawCtx.lineTo(drop.x + drop.angle * drop.length, drop.y + drop.length);
+      drawCtx.globalAlpha = drop.opacity;
+      drawCtx.stroke();
+    }
+    drawCtx.globalAlpha = 1;
+
+    var cx = W/2, cy = H/2;
+    var breathScale = 1 + Math.sin(this.catBreath) * 0.02;
+
+    var cc = this.catColor;
+    var auraGrad = drawCtx.createRadialGradient(cx, cy, 0, cx, cy, this.auraRadius * breathScale);
+    auraGrad.addColorStop(0, 'rgba(' + (Math.round(cc.r)+30) + ',' + (Math.round(cc.g)+20) + ',' + (Math.round(cc.b)+40) + ',0.15)');
+    auraGrad.addColorStop(1, 'transparent');
+    drawCtx.fillStyle = auraGrad;
+    drawCtx.beginPath();
+    drawCtx.arc(cx, cy, this.auraRadius * breathScale * 2, 0, Math.PI*2);
+    drawCtx.fill();
+
+    drawCtx.save();
+    drawCtx.translate(cx, cy);
+    drawCtx.scale(breathScale, breathScale);
+    
+    drawCtx.fillStyle = 'rgb(' + Math.round(cc.r) + ',' + Math.round(cc.g) + ',' + Math.round(cc.b) + ')';
+    
+    drawCtx.beginPath();
+    drawCtx.ellipse(0, 5, 35, 22, 0, 0, Math.PI*2);
+    drawCtx.fill();
+    
+    drawCtx.beginPath();
+    drawCtx.arc(-20, -8, 18, 0, Math.PI*2);
+    drawCtx.fill();
+    
+    drawCtx.beginPath();
+    drawCtx.moveTo(-30, -20); drawCtx.lineTo(-36, -38); drawCtx.lineTo(-22, -22);
+    drawCtx.fill();
+    drawCtx.beginPath();
+    drawCtx.moveTo(-12, -22); drawCtx.lineTo(-8, -38); drawCtx.lineTo(-2, -20);
+    drawCtx.fill();
+    
+    drawCtx.beginPath();
+    drawCtx.moveTo(30, 0);
+    drawCtx.quadraticCurveTo(50, -15, 45, -25);
+    drawCtx.strokeStyle = 'rgb(' + Math.round(cc.r) + ',' + Math.round(cc.g) + ',' + Math.round(cc.b) + ')';
+    drawCtx.lineWidth = 5;
+    drawCtx.lineCap = 'round';
+    drawCtx.stroke();
+
+    if (this.awake) {
+      drawCtx.fillStyle = 'rgba(255,255,200,' + (0.8 + Math.sin(globalTime * 3) * 0.2) + ')';
+      drawCtx.shadowColor = '#ffd700';
+      drawCtx.shadowBlur = 8;
+      drawCtx.beginPath(); drawCtx.arc(-25, -10, 2.5, 0, Math.PI*2); drawCtx.fill();
+      drawCtx.beginPath(); drawCtx.arc(-15, -10, 2.5, 0, Math.PI*2); drawCtx.fill();
+      drawCtx.shadowBlur = 0;
+    } else {
+      drawCtx.strokeStyle = 'rgba(' + Math.min(255,Math.round(cc.r)+60) + ',' + Math.min(255,Math.round(cc.g)+50) + ',' + Math.min(255,Math.round(cc.b)+70) + ',0.6)';
+      drawCtx.lineWidth = 1.5;
+      drawCtx.beginPath();
+      drawCtx.arc(-25, -8, 4, 0, Math.PI);
+      drawCtx.stroke();
+      drawCtx.beginPath();
+      drawCtx.arc(-15, -8, 4, 0, Math.PI);
+      drawCtx.stroke();
+    }
+
+    drawCtx.restore();
+
+    if (this.awake && this.bubbleScale > 0.01) {
+      drawCtx.save();
+      drawCtx.translate(cx + 40, cy - 50);
+      var bs = easeOutBounce(clamp(this.bubbleScale, 0, 1));
+      drawCtx.scale(bs, bs);
+      
+      drawCtx.fillStyle = 'rgba(255,255,255,0.9)';
+      drawCtx.beginPath();
+      drawCtx.ellipse(0, 0, 25, 18, 0, 0, Math.PI*2);
+      drawCtx.fill();
+      drawCtx.beginPath();
+      drawCtx.moveTo(-8, 14); drawCtx.lineTo(-18, 24); drawCtx.lineTo(0, 16);
+      drawCtx.fill();
+      
+      drawCtx.fillStyle = '#2a1f3d';
+      drawCtx.font = "16px 'Cormorant Garamond', serif";
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText(':3', 0, 0);
+      drawCtx.restore();
+    }
+
+    if (this.flowerGrowth > 0) {
+      this._drawFlower(drawCtx, cx, cy + 30, this.flowerGrowth);
+    }
+
+    for (var i = 0; i < this.orbs.length; i++) {
+      var orb = this.orbs[i];
+      if (orb.collected) continue;
+      drawCtx.save();
+      drawCtx.translate(orb.x, orb.y);
+      drawCtx.scale(orb.scale, orb.scale);
+      
+      var orbGrad = drawCtx.createRadialGradient(0, 0, 0, 0, 0, orb.radius);
+      var orbRgb = hexToRgb(orb.color);
+      orbGrad.addColorStop(0, 'rgba(' + orbRgb.r + ',' + orbRgb.g + ',' + orbRgb.b + ',0.9)');
+      orbGrad.addColorStop(0.5, 'rgba(' + orbRgb.r + ',' + orbRgb.g + ',' + orbRgb.b + ',0.3)');
+      orbGrad.addColorStop(1, 'transparent');
+      
+      drawCtx.fillStyle = orbGrad;
+      drawCtx.shadowColor = orb.color;
+      drawCtx.shadowBlur = orb.glowing ? 25 : 15;
+      drawCtx.beginPath();
+      drawCtx.arc(0, 0, orb.radius, 0, Math.PI*2);
+      drawCtx.fill();
+      drawCtx.shadowBlur = 0;
+      drawCtx.restore();
+    }
+
+    particles.draw(drawCtx);
+  }
+
+  _drawFlower(drawCtx, baseX, baseY, growth) {
+    drawCtx.save();
+    var stemH = growth * 40;
+    drawCtx.strokeStyle = '#4a7c59';
+    drawCtx.lineWidth = 2;
+    drawCtx.beginPath();
+    drawCtx.moveTo(baseX, baseY);
+    drawCtx.lineTo(baseX, baseY - stemH);
+    drawCtx.stroke();
+
+    if (growth > 0.5) {
+      var flowerOpen = (growth - 0.5) * 2;
+      var petalColors = ['#f8bbd0', '#ce93d8', '#ffccbc', '#f8bbd0', '#ce93d8'];
+      var fx = baseX, fy = baseY - stemH;
+      
+      for (var i = 0; i < 5; i++) {
+        var angle = (i / 5) * Math.PI * 2 - Math.PI/2;
+        var petalLen = 8 * flowerOpen;
+        drawCtx.save();
+        drawCtx.translate(fx, fy);
+        drawCtx.rotate(angle + Math.sin(globalTime + i) * 0.05);
+        drawCtx.fillStyle = petalColors[i];
+        drawCtx.globalAlpha = 0.8;
+        drawCtx.beginPath();
+        drawCtx.ellipse(petalLen/2, 0, petalLen, 3, 0, 0, Math.PI*2);
+        drawCtx.fill();
+        drawCtx.restore();
+      }
+      
+      drawCtx.fillStyle = '#ffd54f';
+      drawCtx.beginPath();
+      drawCtx.arc(fx, fy, 3, 0, Math.PI*2);
+      drawCtx.fill();
+    }
+    drawCtx.restore();
+  }
+
+  destroy() {
+    audio.stopRain();
+    audio.stopAmbientDrone();
+    audio.stopMusic(1);
+  }
+}
+
+// ============================================================
+// LEVEL 2: MEMORY (Cryptex)
+// ============================================================
+class Level2 {
+  constructor() {
+    this.answer = 'АСФАЛЬТА';
+    this.alphabet = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
+    this.columns = [];
+    this.columnCount = this.answer.length;
+    this.colWidth = 50;
+    this.colHeight = 130;
+    this.quoteText = '«Там, где асфальт, нет ничего интересного, а где интересно — там нет ___»';
+    this.quoteProgress = 0;
+    this.quoteSpeed = 40;
+    this.quoteTimer = 0;
+    this.solved = false;
+    this.solvedTimer = 0;
+    this.shakeTimer = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
+    this.errorFlash = 0;
+    this.buttonHover = false;
+    this.buttonPress = false;
+    this.transitioned = false;
+
+    this.bgLetters = [];
+    for (var i = 0; i < 40; i++) {
+      this.bgLetters.push({
+        char: this.alphabet[randInt(0, this.alphabet.length-1)],
+        x: rand(0, W), y: rand(0, H),
+        size: rand(12, 30), opacity: rand(0.02, 0.05),
+        speed: rand(5, 20), drift: rand(-10, 10)
+      });
+    }
+
+    for (var i = 0; i < this.columnCount; i++) {
+      this.columns.push({
+        currentIndex: randInt(0, this.alphabet.length - 1),
+        displayOffset: 0,
+        targetIndex: null,
+        golden: false,
+        goldenTimer: 0,
+        dragging: false,
+        dragStartY: 0,
+        dragAccum: 0
+      });
+    }
+
+    this.activeCol = -1;
+
+    audio.startWind(0.02);
+    audio.startAmbientDrone(82, 0.015);
+    audio.startMusic(2, 0.15);
+  }
+
+  resize(w, h) {
+    for (var i = 0; i < this.bgLetters.length; i++) {
+      this.bgLetters[i].x = rand(0, w);
+      this.bgLetters[i].y = rand(0, h);
+    }
+  }
+
+  _getColRect(i) {
+    var totalW = this.columnCount * (this.colWidth + 10) - 10;
+    var startX = (W - totalW) / 2;
+    var y = H * 0.42;
+    return {
+      x: startX + i * (this.colWidth + 10),
+      y: y,
+      w: this.colWidth,
+      h: this.colHeight
+    };
+  }
+
+  _getButtonRect() {
+    return {
+      x: W/2 - 65,
+      y: H * 0.42 + this.colHeight + 35,
+      w: 130,
+      h: 44
+    };
+  }
+
+  _shiftColumn(colIndex, direction) {
+    var col = this.columns[colIndex];
+    var len = this.alphabet.length;
+    col.currentIndex = ((col.currentIndex + direction) % len + len) % len;
+    col.displayOffset = -direction;
+    audio.playClickSound();
+  }
+
+  onMouseDown(mx, my) {
+    if (this.solved) return;
+
+    for (var i = 0; i < this.columnCount; i++) {
+      var r = this._getColRect(i);
+      if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+        this.activeCol = i;
+        this.columns[i].dragging = true;
+        this.columns[i].dragStartY = my;
+        this.columns[i].dragAccum = 0;
+
+        var relY = (my - r.y) / r.h;
+        if (relY < 0.33) {
+          this._shiftColumn(i, -1);
+          this.columns[i].dragging = false;
+          this.activeCol = -1;
+        } else if (relY > 0.67) {
+          this._shiftColumn(i, +1);
+          this.columns[i].dragging = false;
+          this.activeCol = -1;
+        }
+        return;
+      }
+    }
+
+    var btn = this._getButtonRect();
+    if (mx >= btn.x && mx <= btn.x + btn.w && my >= btn.y && my <= btn.y + btn.h) {
+      this.buttonPress = true;
+      this._checkAnswer();
+    }
+  }
+
+  onMouseUp() {
+    if (this.activeCol >= 0 && this.activeCol < this.columns.length) {
+      this.columns[this.activeCol].dragging = false;
+    }
+    this.activeCol = -1;
+    this.buttonPress = false;
+  }
+
+  _checkAnswer() {
+    var word = '';
+    for (var i = 0; i < this.columnCount; i++) {
+      var idx = this.columns[i].currentIndex % this.alphabet.length;
+      word += this.alphabet[idx];
+    }
+
+    if (word === this.answer) {
+      this.solved = true;
+      this.solvedTimer = 0;
+      audio.playUnlockSound();
+      var self = this;
+      this.columns.forEach(function(col, i) {
+        setTimeout(function() { col.golden = true; }, i * 150);
+      });
+      setTimeout(function() {
+        if (!self.transitioned) {
+          self.transitioned = true;
+          switchLevel(3);
+        }
+      }, 2500);
+    } else {
+      this.shakeTimer = 0.3;
+      this.errorFlash = 1;
+      audio.playErrorSound();
+      particles.spawn(W/2, H * 0.5, 15, {
+        color: '#8b7355', size: 2, speed: 1, lifetime: 0.8,
+        gravity: 1, spread: 3, fadeOut: true, shape: 'circle'
+      });
+    }
+  }
+
+  update(dt) {
+    if (this.quoteProgress < this.quoteText.length) {
+      this.quoteTimer += dt * 1000;
+      if (this.quoteTimer >= this.quoteSpeed) {
+        this.quoteTimer = 0;
+        this.quoteProgress++;
+      }
+    }
+
+    for (var i = 0; i < this.columnCount; i++) {
+      var col = this.columns[i];
+
+      if (col.dragging && this.activeCol === i) {
+        var threshold = 25;
+        var moved = mouseY - col.dragStartY;
+        if (Math.abs(moved) >= threshold) {
+          var dir = moved > 0 ? 1 : -1;
+          this._shiftColumn(i, dir);
+          col.dragStartY = mouseY;
+        }
+      }
+
+      col.displayOffset = lerp(col.displayOffset, 0, Math.min(1, dt * 12));
+      if (Math.abs(col.displayOffset) < 0.01) col.displayOffset = 0;
+
+      if (col.golden) {
+        col.goldenTimer = Math.min(1, (col.goldenTimer || 0) + dt * 3);
+      }
+    }
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer -= dt;
+      var intensity = this.shakeTimer / 0.3 * 4;
+      this.shakeX = (Math.random() - 0.5) * intensity;
+      this.shakeY = (Math.random() - 0.5) * intensity;
+    } else {
+      this.shakeX = 0; this.shakeY = 0;
+    }
+
+    this.errorFlash = Math.max(0, this.errorFlash - dt * 3);
+
+    for (var l = 0; l < this.bgLetters.length; l++) {
+      this.bgLetters[l].y += this.bgLetters[l].speed * dt;
+      this.bgLetters[l].x += this.bgLetters[l].drift * dt;
+      if (this.bgLetters[l].y > H + 30) { this.bgLetters[l].y = -30; this.bgLetters[l].x = rand(0, W); }
+    }
+
+    var btn = this._getButtonRect();
+    this.buttonHover = mouseX >= btn.x && mouseX <= btn.x + btn.w &&
+                       mouseY >= btn.y && mouseY <= btn.y + btn.h;
+    if (this.buttonHover) cursorPulse = true;
+
+    for (var i = 0; i < this.columnCount; i++) {
+      var r = this._getColRect(i);
+      if (mouseX >= r.x && mouseX <= r.x + r.w && mouseY >= r.y && mouseY <= r.y + r.h) {
+        cursorPulse = true;
+      }
+    }
+
+    particles.update(dt);
+
+    if (globalTime - lastActionTime > 15 && !this.solved) {
+      hintEl.textContent = 'Кликни верх/низ столбца для переключения буквы, или тяни вертикально';
+      hintEl.style.opacity = '1';
+    } else {
+      hintEl.style.opacity = '0';
+    }
+  }
+
+  draw(drawCtx) {
+    drawCtx.save();
+    drawCtx.translate(this.shakeX, this.shakeY);
+
+    var bgGrad = drawCtx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#1a1410');
+    bgGrad.addColorStop(1, '#2d241c');
+    drawCtx.fillStyle = bgGrad;
+    drawCtx.fillRect(-10, -10, W+20, H+20);
+
+    for (var l = 0; l < this.bgLetters.length; l++) {
+      var bl = this.bgLetters[l];
+      drawCtx.font = bl.size + "px 'Cormorant Garamond', serif";
+      drawCtx.fillStyle = 'rgba(196,168,130,' + bl.opacity + ')';
+      drawCtx.textAlign = 'center';
+      drawCtx.fillText(bl.char, bl.x, bl.y);
+    }
+
+    var quoteY = H * 0.15;
+    var maxWidth = W * 0.75;
+    var quoteFontSize = clamp(W*0.025, 16, 28);
+    drawCtx.font = 'italic ' + quoteFontSize + "px 'Cormorant Garamond', serif";
+    drawCtx.textAlign = 'center';
+    var lineH = clamp(W*0.035, 22, 38);
+
+    if (this.solved) {
+      drawCtx.fillStyle = '#ffd700';
+      drawCtx.shadowColor = '#ffd700';
+      drawCtx.shadowBlur = 10;
+      var fullQuote = this.quoteText.replace('___', 'АСФАЛЬТА');
+      var fw = fullQuote.split(' ');
+      var fl = []; var fc = '';
+      for (var w = 0; w < fw.length; w++) {
+        var test = fc ? fc + ' ' + fw[w] : fw[w];
+        if (drawCtx.measureText(test).width > maxWidth && fc) { fl.push(fc); fc = fw[w]; }
+        else fc = test;
+      }
+      if (fc) fl.push(fc);
+      for (var idx = 0; idx < fl.length; idx++) drawCtx.fillText(fl[idx], W/2, quoteY + idx * lineH);
+      drawCtx.shadowBlur = 0;
+    } else {
+      drawCtx.fillStyle = '#c4a882';
+      var displayText = this.quoteText.substring(0, Math.floor(this.quoteProgress));
+      var words = displayText.split(' ');
+      var lines = []; var currentLine = '';
+      for (var w = 0; w < words.length; w++) {
+        var test = currentLine ? currentLine + ' ' + words[w] : words[w];
+        if (drawCtx.measureText(test).width > maxWidth && currentLine) {
+          lines.push(currentLine); currentLine = words[w];
+        } else currentLine = test;
+      }
+      if (currentLine) lines.push(currentLine);
+      for (var idx = 0; idx < lines.length; idx++) drawCtx.fillText(lines[idx], W/2, quoteY + idx * lineH);
+
+      if (this.quoteProgress < this.quoteText.length && Math.sin(globalTime * 6) > 0) {
+        var lastLine = lines[lines.length - 1] || '';
+        var curX = W/2 + drawCtx.measureText(lastLine).width/2 + 3;
+        drawCtx.fillStyle = '#c4a882';
+        drawCtx.fillRect(curX, quoteY + (lines.length-1) * lineH - lineH*0.7, 2, lineH*0.8);
+      }
+    }
+
+    var charH = 34;
+
+    for (var i = 0; i < this.columnCount; i++) {
+      var col = this.columns[i];
+      var r = this._getColRect(i);
+      var len = this.alphabet.length;
+
+      drawCtx.fillStyle = col.golden ? 'rgba(139,115,85,' + (0.3 + col.goldenTimer * 0.3) + ')' : 'rgba(30,25,20,0.85)';
+      drawCtx.strokeStyle = col.golden ? 'rgba(255,215,0,' + (0.5 + col.goldenTimer * 0.5) + ')' :
+                        (this.errorFlash > 0 ? 'rgba(255,50,50,' + this.errorFlash + ')' : '#8b7355');
+      drawCtx.lineWidth = 1.5;
+
+      var radius = 6;
+      drawCtx.beginPath();
+      drawCtx.moveTo(r.x + radius, r.y); drawCtx.lineTo(r.x + r.w - radius, r.y);
+      drawCtx.quadraticCurveTo(r.x + r.w, r.y, r.x + r.w, r.y + radius);
+      drawCtx.lineTo(r.x + r.w, r.y + r.h - radius);
+      drawCtx.quadraticCurveTo(r.x + r.w, r.y + r.h, r.x + r.w - radius, r.y + r.h);
+      drawCtx.lineTo(r.x + radius, r.y + r.h);
+      drawCtx.quadraticCurveTo(r.x, r.y + r.h, r.x, r.y + r.h - radius);
+      drawCtx.lineTo(r.x, r.y + radius);
+      drawCtx.quadraticCurveTo(r.x, r.y, r.x + radius, r.y);
+      drawCtx.closePath();
+      drawCtx.fill(); drawCtx.stroke();
+
+      if (col.golden) {
+        drawCtx.shadowColor = '#ffd700';
+        drawCtx.shadowBlur = 15 * col.goldenTimer;
+        drawCtx.stroke();
+        drawCtx.shadowBlur = 0;
+      }
+
+      var arrowColor = col.golden ? '#ffd700' : '#8b7355';
+      drawCtx.fillStyle = arrowColor;
+      drawCtx.globalAlpha = 0.6;
+      var aCx = r.x + r.w/2;
+      drawCtx.beginPath();
+      drawCtx.moveTo(aCx, r.y + 8); drawCtx.lineTo(aCx - 7, r.y + 18); drawCtx.lineTo(aCx + 7, r.y + 18);
+      drawCtx.closePath(); drawCtx.fill();
+      drawCtx.beginPath();
+      drawCtx.moveTo(aCx, r.y + r.h - 8); drawCtx.lineTo(aCx - 7, r.y + r.h - 18); drawCtx.lineTo(aCx + 7, r.y + r.h - 18);
+      drawCtx.closePath(); drawCtx.fill();
+      drawCtx.globalAlpha = 1;
+
+      drawCtx.save();
+      drawCtx.beginPath();
+      drawCtx.rect(r.x + 2, r.y + 20, r.w - 4, r.h - 40);
+      drawCtx.clip();
+
+      var centerY = r.y + r.h/2;
+      var fontSize = clamp(W*0.022, 16, 24);
+
+      for (var j = -1; j <= 1; j++) {
+        var displayIdx = ((col.currentIndex + j) % len + len) % len;
+        var yPos = centerY + j * charH + col.displayOffset * charH;
+        var alpha = j === 0 ? 1 : 0.3;
+        var scale = j === 0 ? 1 : 0.75;
+
+        drawCtx.font = (fontSize * scale) + "px 'JetBrains Mono', monospace";
+        drawCtx.fillStyle = col.golden ? 'rgba(255,215,0,' + alpha + ')' :
+                       (this.errorFlash > 0 && j === 0 ? 'rgba(255,80,80,' + alpha + ')' :
+                        j === 0 ? 'rgba(230,215,190,' + alpha + ')' : 'rgba(160,145,120,' + alpha + ')');
+        drawCtx.textAlign = 'center';
+        drawCtx.textBaseline = 'middle';
+        drawCtx.fillText(this.alphabet[displayIdx], r.x + r.w/2, yPos);
+      }
+      drawCtx.restore();
+
+      drawCtx.strokeStyle = col.golden ? '#ffd700' : 'rgba(139,115,85,0.3)';
+      drawCtx.lineWidth = 0.5;
+      drawCtx.beginPath();
+      drawCtx.moveTo(r.x + 5, r.y + r.h * 0.35); drawCtx.lineTo(r.x + r.w - 5, r.y + r.h * 0.35);
+      drawCtx.moveTo(r.x + 5, r.y + r.h * 0.65); drawCtx.lineTo(r.x + r.w - 5, r.y + r.h * 0.65);
+      drawCtx.stroke();
+    }
+
+    if (!this.solved) {
+      var currentWord = '';
+      for (var i = 0; i < this.columnCount; i++) {
+        currentWord += this.alphabet[this.columns[i].currentIndex % this.alphabet.length];
+      }
+      drawCtx.font = clamp(W*0.016, 12, 18) + "px 'JetBrains Mono', monospace";
+      drawCtx.fillStyle = 'rgba(196,168,130,0.3)';
+      drawCtx.textAlign = 'center';
+      drawCtx.fillText(currentWord, W/2, H * 0.42 + this.colHeight + 18);
+    }
+
+    if (!this.solved) {
+      var btn = this._getButtonRect();
+      drawCtx.strokeStyle = this.buttonHover ? '#c4a882' : '#8b7355';
+      drawCtx.lineWidth = 1.5;
+      drawCtx.fillStyle = this.buttonPress ? 'rgba(139,115,85,0.2)' : 'transparent';
+      drawCtx.beginPath();
+      drawCtx.rect(btn.x, btn.y + (this.buttonPress ? 2 : 0), btn.w, btn.h);
+      drawCtx.fill(); drawCtx.stroke();
+
+      drawCtx.font = clamp(W*0.018, 14, 20) + "px 'Cormorant Garamond', serif";
+      drawCtx.fillStyle = this.buttonHover ? '#c4a882' : '#8b7355';
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText('Проверить', btn.x + btn.w/2, btn.y + btn.h/2 + (this.buttonPress ? 2 : 0));
+    }
+
+    particles.draw(drawCtx);
+    drawCtx.restore();
+  }
+
+  destroy() {
+    audio.stopWind();
+    audio.stopAmbientDrone();
+    audio.stopMusic(2);
+  }
+}
+
+// ============================================================
+// LEVEL 3: CONNECTIONS (Planar Graph)
+// ============================================================
+class Level3 {
+  constructor() {
+    this.nodePositions = [
+      { x: 0.50, y: 0.12 },
+      { x: 0.20, y: 0.38 },
+      { x: 0.80, y: 0.38 },
+      { x: 0.28, y: 0.78 },
+      { x: 0.72, y: 0.78 },
+    ];
+    this.nodeLabels = ['мечты.md', 'страхи.md', 'пучина_тьмы.md', 'душа.md', 'тишина.md'];
+
+    this.requiredEdges = [
+      [0,1], [1,3], [3,4], [4,2], [2,0],
+      [0,3], [0,4]
+    ];
+
+    this.nodes = [];
+    for (var i = 0; i < this.nodePositions.length; i++) {
+      var p = this.nodePositions[i];
+      this.nodes.push({
+        x: p.x * W, y: p.y * H,
+        radius: 12, color: '#7c4dff',
+        label: this.nodeLabels[i],
+        hovered: false, active: false, pulse: 0
+      });
+    }
+
+    this.edges = [];
+    this.activeNode = -1;
+    this.totalRequired = this.requiredEdges.length;
+    this.completed = 0;
+    this.solved = false;
+    this.solvedTimer = 0;
+    this.inputLocked = false;
+    this.transitioned = false;
+
+    this.stars = [];
+    for (var i = 0; i < 100; i++) {
+      this.stars.push({
+        x: rand(0, W), y: rand(0, H),
+        size: rand(0.5, 2), opacity: rand(0.1, 0.5),
+        phase: rand(0, Math.PI*2), speed: rand(0.5, 2)
+      });
+    }
+
+    audio.startAmbientDrone(110, 0.02);
+    audio.startSpace(0.02);
+    audio.startMusic(3, 0.15);
+  }
+
+  resize(w, h) {
+    var self = this;
+    this.nodes.forEach(function(node, i) {
+      node.x = self.nodePositions[i].x * w;
+      node.y = self.nodePositions[i].y * h;
+    });
+  }
+
+  _edgeExists(a, b) {
+    return this.edges.some(function(e) {
+      return !e.error && ((e.from === a && e.to === b) || (e.from === b && e.to === a));
+    });
+  }
+
+  _wouldIntersect(a, b) {
+    var n = this.nodes;
+    for (var i = 0; i < this.edges.length; i++) {
+      var edge = this.edges[i];
+      if (edge.error) continue;
+      if (edge.from === a || edge.from === b || edge.to === a || edge.to === b) continue;
+      if (segmentsIntersect(
+        n[a].x, n[a].y, n[b].x, n[b].y,
+        n[edge.from].x, n[edge.from].y, n[edge.to].x, n[edge.to].y
+      )) return true;
+    }
+    return false;
+  }
+
+  onMouseDown(mx, my) {
+    if (this.solved || this.inputLocked) return;
+
+    for (var i = 0; i < this.nodes.length; i++) {
+      var node = this.nodes[i];
+      if (dist(mx, my, node.x, node.y) < node.radius + 20) {
+        if (this.activeNode === -1) {
+          this.activeNode = i;
+          node.active = true;
+        } else if (this.activeNode !== i) {
+          this._tryConnect(this.activeNode, i);
+          this.nodes[this.activeNode].active = false;
+          this.activeNode = -1;
+        } else {
+          node.active = false;
+          this.activeNode = -1;
+        }
+        return;
+      }
+    }
+    if (this.activeNode >= 0) {
+      this.nodes[this.activeNode].active = false;
+      this.activeNode = -1;
+    }
+  }
+
+  _tryConnect(a, b) {
+    if (this._edgeExists(a, b)) return;
+
+    if (this._wouldIntersect(a, b)) {
+      this.edges.push({ from: a, to: b, progress: 1, error: true, errorTimer: 0.6 });
+      audio.playErrorSound();
+      return;
+    }
+
+    var isRequired = this.requiredEdges.some(function(e) {
+      return (e[0] === a && e[1] === b) || (e[0] === b && e[1] === a);
+    });
+
+    if (!isRequired) {
+      return;
+    }
+
+    this.edges.push({ from: a, to: b, progress: 0, error: false, errorTimer: 0 });
+    this.completed++;
+    audio.playConnectSound();
+
+    if (this.completed >= this.totalRequired) {
+      this.solved = true;
+      this.inputLocked = true;
+      this.solvedTimer = 0;
+      setTimeout(function() {
+        audio.playVictorySound();
+        particles.spawn(W/2, H/2, 40, {
+          color: '#7c4dff', size: 4, speed: 3, lifetime: 1.5,
+          gravity: -0.5, spread: 5, fadeOut: true, shape: 'spark'
+        });
+      }, 500);
+      var self = this;
+      setTimeout(function() {
+        if (!self.transitioned) {
+          self.transitioned = true;
+          switchLevel(4);
+        }
+      }, 3500);
+    }
+  }
+
+  onMouseUp() {}
+
+  update(dt) {
+    for (var i = 0; i < this.nodes.length; i++) {
+      var node = this.nodes[i];
+      node.hovered = dist(mouseX, mouseY, node.x, node.y) < node.radius + 20;
+      node.pulse += dt * 3;
+      if (node.hovered && !this.inputLocked) cursorPulse = true;
+    }
+
+    for (var i = this.edges.length - 1; i >= 0; i--) {
+      var edge = this.edges[i];
+      if (edge.error) {
+        edge.errorTimer -= dt;
+        if (edge.errorTimer <= 0) this.edges.splice(i, 1);
+      } else {
+        edge.progress = Math.min(1, edge.progress + dt * 3);
+      }
+    }
+
+    for (var i = 0; i < this.stars.length; i++) this.stars[i].phase += this.stars[i].speed * dt;
+    if (this.solved) this.solvedTimer += dt;
+    particles.update(dt);
+
+    uiText.textContent = 'Связи: ' + this.completed + '/' + this.totalRequired;
+
+    if (globalTime - lastActionTime > 15 && !this.solved) {
+      hintEl.textContent = 'Кликни на точку, затем на другую чтобы соединить';
+      hintEl.style.opacity = '1';
+    } else {
+      hintEl.style.opacity = '0';
+    }
+  }
+
+  draw(drawCtx) {
+    drawCtx.fillStyle = '#000000';
+    drawCtx.fillRect(0, 0, W, H);
+
+    for (var s = 0; s < this.stars.length; s++) {
+      var star = this.stars[s];
+      var a = star.opacity * (0.5 + 0.5 * Math.sin(star.phase));
+      drawCtx.fillStyle = 'rgba(255,255,255,' + a + ')';
+      drawCtx.beginPath();
+      drawCtx.arc(star.x, star.y, star.size, 0, Math.PI*2);
+      drawCtx.fill();
+    }
+
+    if (!this.solved) {
+      drawCtx.setLineDash([2, 8]);
+      drawCtx.strokeStyle = 'rgba(124,77,255,0.1)';
+      drawCtx.lineWidth = 1;
+      for (var r = 0; r < this.requiredEdges.length; r++) {
+        var re = this.requiredEdges[r];
+        if (!this._edgeExists(re[0], re[1])) {
+          var n1 = this.nodes[re[0]], n2 = this.nodes[re[1]];
+          drawCtx.beginPath();
+          drawCtx.moveTo(n1.x, n1.y);
+          drawCtx.lineTo(n2.x, n2.y);
+          drawCtx.stroke();
+        }
+      }
+      drawCtx.setLineDash([]);
+    }
+
+    for (var e = 0; e < this.edges.length; e++) {
+      var edge = this.edges[e];
+      var n1 = this.nodes[edge.from];
+      var n2 = this.nodes[edge.to];
+
+      if (edge.error) {
+        var a = edge.errorTimer / 0.6;
+        drawCtx.strokeStyle = 'rgba(255,23,68,' + a + ')';
+        drawCtx.lineWidth = 3;
+        drawCtx.setLineDash([4, 4]);
+        drawCtx.beginPath();
+        drawCtx.moveTo(n1.x, n1.y);
+        drawCtx.lineTo(n2.x, n2.y);
+        drawCtx.stroke();
+        drawCtx.setLineDash([]);
+      } else {
+        var ex = lerp(n1.x, n2.x, edge.progress);
+        var ey = lerp(n1.y, n2.y, edge.progress);
+
+        drawCtx.strokeStyle = this.solved ?
+          'rgba(124,77,255,' + (0.6 + Math.sin(globalTime * 4) * 0.3) + ')' :
+          'rgba(124,77,255,0.6)';
+        drawCtx.shadowColor = '#7c4dff';
+        drawCtx.shadowBlur = 8;
+        drawCtx.lineWidth = 2.5;
+        drawCtx.beginPath();
+        drawCtx.moveTo(n1.x, n1.y);
+        drawCtx.lineTo(ex, ey);
+        drawCtx.stroke();
+        drawCtx.shadowBlur = 0;
+
+        if (edge.progress >= 1 && Math.random() < 0.02) {
+          var t = Math.random();
+          particles.spawn(lerp(n1.x, n2.x, t), lerp(n1.y, n2.y, t), 1, {
+            color: '#b39ddb', size: 1.5, speed: 0.2, lifetime: 0.5,
+            gravity: 0, spread: 0.5, fadeOut: true, shape: 'circle'
+          });
+        }
+      }
+    }
+
+    if (this.activeNode >= 0 && !this.inputLocked) {
+      var n = this.nodes[this.activeNode];
+      drawCtx.strokeStyle = 'rgba(124,77,255,0.3)';
+      drawCtx.lineWidth = 1.5;
+      drawCtx.setLineDash([5, 5]);
+      drawCtx.beginPath();
+      drawCtx.moveTo(n.x, n.y);
+      drawCtx.lineTo(mouseX, mouseY);
+      drawCtx.stroke();
+      drawCtx.setLineDash([]);
+    }
+
+    for (var i = 0; i < this.nodes.length; i++) {
+      var node = this.nodes[i];
+      var isActive = node.active || node.hovered;
+      var pulseR = node.radius + (isActive ? 4 + Math.sin(node.pulse) * 2 : 0);
+
+      if (isActive) {
+        var glow = drawCtx.createRadialGradient(node.x, node.y, 0, node.x, node.y, pulseR * 3);
+        glow.addColorStop(0, 'rgba(124,77,255,0.3)');
+        glow.addColorStop(1, 'transparent');
+        drawCtx.fillStyle = glow;
+        drawCtx.beginPath();
+        drawCtx.arc(node.x, node.y, pulseR * 3, 0, Math.PI*2);
+        drawCtx.fill();
+      }
+
+      drawCtx.fillStyle = node.active ? '#b388ff' : '#7c4dff';
+      drawCtx.shadowColor = '#7c4dff';
+      drawCtx.shadowBlur = isActive ? 20 : 10;
+      drawCtx.beginPath();
+      drawCtx.arc(node.x, node.y, pulseR, 0, Math.PI*2);
+      drawCtx.fill();
+      drawCtx.shadowBlur = 0;
+
+      drawCtx.font = clamp(W*0.013, 10, 14) + "px 'JetBrains Mono', monospace";
+      drawCtx.fillStyle = 'rgba(179,157,219,0.6)';
+      drawCtx.textAlign = 'center';
+      drawCtx.fillText(node.label, node.x, node.y + pulseR + 18);
+    }
+
+    particles.draw(drawCtx);
+  }
+
+  destroy() {
+    audio.stopAmbientDrone();
+    audio.stopSpace();
+    audio.stopMusic(3);
+  }
+}
+
+// ============================================================
+// LEVEL 4: PATH IN DARKNESS
+// ============================================================
+class Level4 {
+  constructor() {
+    this.walls = [];
+    this._generateMaze();
+    
+    this.startPos = { x: W * 0.1, y: H * 0.85 };
+    this.endPos = { x: W * 0.9, y: H * 0.15 };
+    this.playerPos = { x: this.startPos.x, y: this.startPos.y };
+    this.playerRadius = 8;
+    
+    this.flashes = 5;
+    this.maxFlashes = 5;
+    this.lights = [];
+    this.lightRadius = 120;
+    
+    this.trail = [];
+    this.draggingPlayer = false;
+    this.hintVisible = true;
+    this.hintAlpha = 1;
+    this.hintTimer = 3;
+    this.redFlash = 0;
+    this.solved = false;
+    this.solvedTimer = 0;
+    this.wallsVisible = false;
+    this.transitioned = false;
+
+    audio.startHeartbeat(0.04);
+    audio.startAmbientDrone(40, 0.015);
+    audio.startMusic(4, 0.15);
+  }
+
+  _generateMaze() {
+    this._wallDefs = [
+      { x1: 0.15, y1: 0.3, x2: 0.55, y2: 0.3 },
+      { x1: 0.4, y1: 0.5, x2: 0.85, y2: 0.5 },
+      { x1: 0.1, y1: 0.65, x2: 0.5, y2: 0.65 },
+      { x1: 0.55, y1: 0.7, x2: 0.9, y2: 0.7 },
+      { x1: 0.35, y1: 0.1, x2: 0.35, y2: 0.28 },
+      { x1: 0.65, y1: 0.32, x2: 0.65, y2: 0.48 },
+      { x1: 0.25, y1: 0.52, x2: 0.25, y2: 0.63 },
+      { x1: 0.75, y1: 0.55, x2: 0.75, y2: 0.68 },
+    ];
+    this._updateWalls();
+  }
+
+  _updateWalls() {
+    this.walls = this._wallDefs.map(function(w) {
+      return {
+        x1: w.x1 * W, y1: w.y1 * H,
+        x2: w.x2 * W, y2: w.y2 * H
+      };
+    });
+  }
+
+  resize(w, h) {
+    this._updateWalls();
+    this.startPos = { x: w * 0.1, y: h * 0.85 };
+    this.endPos = { x: w * 0.9, y: h * 0.15 };
+    if (!this.draggingPlayer && !this.solved) {
+      this.playerPos = { x: this.startPos.x, y: this.startPos.y };
+    }
+    this.draggingPlayer = false;
+  }
+
+  onMouseDown(mx, my) {
+    if (this.solved) return;
+    
+    if (dist(mx, my, this.playerPos.x, this.playerPos.y) < 30) {
+      this.draggingPlayer = true;
+      return;
+    }
+
+    if (this.flashes > 0) {
+      this.flashes--;
+      this.lights.push({ x: mx, y: my });
+    }
+  }
+
+  onMouseUp() {
+    this.draggingPlayer = false;
+  }
+
+  _checkWallCollision(px, py) {
+    for (var i = 0; i < this.walls.length; i++) {
+      var wall = this.walls[i];
+      var d = pointSegDist(px, py, wall.x1, wall.y1, wall.x2, wall.y2);
+      if (d < this.playerRadius + 2) return true;
+    }
+    return false;
+  }
+
+  update(dt) {
+    if (this.solved) {
+      this.solvedTimer += dt;
+      if (this.solvedTimer > 0.5) this.wallsVisible = true;
+      if (this.solvedTimer > 3 && !this.transitioned) {
+        this.transitioned = true;
+        switchLevel(5);
+      }
+      particles.update(dt);
+      return;
+    }
+
+    if (this.hintTimer > 0) {
+      this.hintTimer -= dt;
+      if (this.hintTimer <= 0) this.hintAlpha = 0;
+    }
+
+    if (this.draggingPlayer) {
+      var targetX = lerp(this.playerPos.x, mouseX, 0.3);
+      var targetY = lerp(this.playerPos.y, mouseY, 0.3);
+      
+      if (!this._checkWallCollision(targetX, targetY)) {
+        this.playerPos.x = targetX;
+        this.playerPos.y = targetY;
+        
+        this.trail.push({ x: this.playerPos.x, y: this.playerPos.y });
+        if (this.trail.length > 50) this.trail.shift();
+      } else {
+        this.playerPos.x = this.startPos.x;
+        this.playerPos.y = this.startPos.y;
+        this.trail = [];
+        this.redFlash = 0.2;
+        this.draggingPlayer = false;
+        audio.playOuchSound();
+      }
+
+      if (dist(this.playerPos.x, this.playerPos.y, this.endPos.x, this.endPos.y) < 30) {
+        this.solved = true;
+        this.solvedTimer = 0;
+        audio.playVictorySound();
+      }
+    }
+
+    this.redFlash = Math.max(0, this.redFlash - dt);
+
+    particles.update(dt);
+
+    uiText.textContent = 'Вспышки: ' + this.flashes + '/' + this.maxFlashes;
+
+    if (globalTime - lastActionTime > 15 && !this.solved) {
+      hintEl.textContent = 'Кликни, чтобы осветить область. Перетащи зелёную точку к золотой.';
+      hintEl.style.opacity = '1';
+    } else {
+      hintEl.style.opacity = '0';
+    }
+  }
+
+  draw(drawCtx) {
+    drawCtx.fillStyle = '#000000';
+    drawCtx.fillRect(0, 0, W, H);
+
+    if (this.wallsVisible) {
+      drawCtx.strokeStyle = 'rgba(51,68,85,0.6)';
+      drawCtx.lineWidth = 4;
+      drawCtx.shadowColor = '#334455';
+      drawCtx.shadowBlur = 6;
+      for (var i = 0; i < this.walls.length; i++) {
+        var wall = this.walls[i];
+        drawCtx.beginPath();
+        drawCtx.moveTo(wall.x1, wall.y1);
+        drawCtx.lineTo(wall.x2, wall.y2);
+        drawCtx.stroke();
+      }
+      drawCtx.shadowBlur = 0;
+    }
+
+    if (!this.wallsVisible) {
+      for (var li = 0; li < this.lights.length; li++) {
+        var light = this.lights[li];
+        drawCtx.save();
+        drawCtx.beginPath();
+        drawCtx.arc(light.x, light.y, this.lightRadius, 0, Math.PI*2);
+        drawCtx.clip();
+
+        var lg = drawCtx.createRadialGradient(light.x, light.y, 0, light.x, light.y, this.lightRadius);
+        lg.addColorStop(0, 'rgba(20,25,35,1)');
+        lg.addColorStop(0.7, 'rgba(10,15,25,0.5)');
+        lg.addColorStop(1, 'transparent');
+        drawCtx.fillStyle = lg;
+        drawCtx.fillRect(light.x - this.lightRadius, light.y - this.lightRadius, this.lightRadius*2, this.lightRadius*2);
+
+        drawCtx.strokeStyle = 'rgba(51,68,85,0.8)';
+        drawCtx.lineWidth = 4;
+        drawCtx.shadowColor = '#446688';
+        drawCtx.shadowBlur = 4;
+        for (var wi = 0; wi < this.walls.length; wi++) {
+          var wall = this.walls[wi];
+          drawCtx.beginPath();
+          drawCtx.moveTo(wall.x1, wall.y1);
+          drawCtx.lineTo(wall.x2, wall.y2);
+          drawCtx.stroke();
+        }
+        drawCtx.shadowBlur = 0;
+        drawCtx.restore();
+      }
+    }
+
+    if (this.trail.length > 1) {
+      drawCtx.strokeStyle = 'rgba(0,230,118,0.3)';
+      drawCtx.lineWidth = 2;
+      drawCtx.beginPath();
+      drawCtx.moveTo(this.trail[0].x, this.trail[0].y);
+      for (var i = 1; i < this.trail.length; i++) {
+        drawCtx.lineTo(this.trail[i].x, this.trail[i].y);
+      }
+      drawCtx.stroke();
+    }
+
+    var startGlow = drawCtx.createRadialGradient(this.startPos.x, this.startPos.y, 0, this.startPos.x, this.startPos.y, 20);
+    startGlow.addColorStop(0, 'rgba(0,230,118,0.8)');
+    startGlow.addColorStop(0.5, 'rgba(0,230,118,0.2)');
+    startGlow.addColorStop(1, 'transparent');
+    drawCtx.fillStyle = startGlow;
+    drawCtx.beginPath();
+    drawCtx.arc(this.startPos.x, this.startPos.y, 20, 0, Math.PI*2);
+    drawCtx.fill();
+
+    var endPulse = 0.5 + Math.sin(globalTime * 2) * 0.3;
+    var endGlow = drawCtx.createRadialGradient(this.endPos.x, this.endPos.y, 0, this.endPos.x, this.endPos.y, 20);
+    endGlow.addColorStop(0, 'rgba(255,215,64,' + endPulse + ')');
+    endGlow.addColorStop(0.5, 'rgba(255,215,64,' + (endPulse * 0.3) + ')');
+    endGlow.addColorStop(1, 'transparent');
+    drawCtx.fillStyle = endGlow;
+    drawCtx.beginPath();
+    drawCtx.arc(this.endPos.x, this.endPos.y, 20, 0, Math.PI*2);
+    drawCtx.fill();
+
+    drawCtx.fillStyle = '#ffd740';
+    drawCtx.shadowColor = '#ffd740';
+    drawCtx.shadowBlur = 10;
+    drawCtx.beginPath();
+    drawCtx.arc(this.endPos.x, this.endPos.y, 5, 0, Math.PI*2);
+    drawCtx.fill();
+    drawCtx.shadowBlur = 0;
+
+    drawCtx.fillStyle = '#00e676';
+    drawCtx.shadowColor = '#00e676';
+    drawCtx.shadowBlur = 15;
+    drawCtx.beginPath();
+    drawCtx.arc(this.playerPos.x, this.playerPos.y, this.playerRadius, 0, Math.PI*2);
+    drawCtx.fill();
+    drawCtx.shadowBlur = 0;
+
+    for (var li = 0; li < this.lights.length; li++) {
+      var light = this.lights[li];
+      var lg = drawCtx.createRadialGradient(light.x, light.y, 0, light.x, light.y, this.lightRadius);
+      lg.addColorStop(0, 'rgba(255,255,200,0.03)');
+      lg.addColorStop(1, 'transparent');
+      drawCtx.fillStyle = lg;
+      drawCtx.beginPath();
+      drawCtx.arc(light.x, light.y, this.lightRadius, 0, Math.PI*2);
+      drawCtx.fill();
+    }
+
+    if (this.redFlash > 0) {
+      drawCtx.fillStyle = 'rgba(255,0,0,' + (this.redFlash * 0.15 / 0.2) + ')';
+      drawCtx.fillRect(0, 0, W, H);
+    }
+
+    if (this.hintTimer > 0) {
+      drawCtx.font = 'italic ' + clamp(W*0.018, 12, 18) + "px 'Cormorant Garamond', serif";
+      drawCtx.fillStyle = 'rgba(200,190,170,' + (this.hintAlpha * (this.hintTimer / 3)) + ')';
+      drawCtx.textAlign = 'center';
+      drawCtx.fillText('У тебя 5 вспышек. Найди путь.', W/2, H/2);
+    }
+
+    particles.draw(drawCtx);
+  }
+
+  destroy() {
+    audio.stopHeartbeat();
+    audio.stopAmbientDrone();
+    audio.stopMusic(4);
+  }
+}
+
+// ============================================================
+// LEVEL 5: SAVE ZONE (Bonfire, Flowers & Silence)
+// ============================================================
+class Level5 {
+  constructor() {
+    this.timer = 0;
+    this.fireIntensity = 1;      
+    this._pollenBurst = false;    
+    
+    this.stars = [];
+    for (var i = 0; i < 50; i++) {
+      this.stars.push({
+        x: rand(0, W), y: rand(0, H * 0.6),
+        size: rand(0.5, 2), phase: rand(0, Math.PI*2),
+        speed: rand(0.5, 2), opacity: rand(0.2, 0.6)
+      });
+    }
+    
+    this.shootingStars = [];
+
+    this.fireParticles = [];
+    this.sparks = [];
+
+    this.texts = [
+      { text: 'Иногда нужно просто отдохнуть.', startTime: 3, size: 'normal', y: 0.18 },
+      { text: 'Ты умничка :3', startTime: 12, size: 'normal', y: 0.28 },
+      { text: 'С 8 Марта, Тая', startTime: 20, size: 'large', y: 0.38 },
+    ];
+    this.textProgress = [0, 0, 0];
+    this.charSpeed = 80;
+    this.charTimers = [0, 0, 0];
+
+    this.flowers = [];
+    this.flowerPositions = [
+      { x: 0.5, baseY: 0.78 },
+      { x: 0.42, baseY: 0.8 },
+      { x: 0.58, baseY: 0.8 },
+      { x: 0.36, baseY: 0.82 },
+      { x: 0.64, baseY: 0.82 },
+    ];
+    for (var i = 0; i < 5; i++) {
+      this.flowers.push({
+        stemHeight: 0, maxStemHeight: rand(35, 50),
+        budOpen: 0,
+        growing: false, blooming: false,
+        petalColor: ['#f8bbd0', '#ce93d8', '#ffccbc', '#ffffff', '#ffffff'][i],
+        isSmall: i >= 3,
+        x: this.flowerPositions[i].x * W,
+        baseY: this.flowerPositions[i].baseY * H,
+        sway: rand(0, Math.PI*2)
+      });
+    }
+
+    this.vineGrowth = 0;
+
+    this.heartProgress = 0;
+    this.heartDrawing = false;
+
+    this.voicePlayed = false;
+
+    this.fireX = W * 0.5;
+    this.fireY = H * 0.78;
+
+    audio.startCrickets(0.015);
+    audio.startAmbientDrone(65, 0.012);
+    audio.startMusic(5, 0.2);
+  }
+
+  resize(w, h) {
+    this.fireX = w * 0.5;
+    this.fireY = h * 0.78;
+    for (var i = 0; i < this.flowers.length; i++) {
+      this.flowers[i].x = this.flowerPositions[i].x * w;
+      this.flowers[i].baseY = this.flowerPositions[i].baseY * h;
+    }
+  }
+
+  onMouseDown() {}
+  onMouseUp() {}
+
+  update(dt) {
+    this.timer += dt;
+
+    if (this.timer >= this.texts[2].startTime) {
+      this.fireIntensity = Math.max(0, this.fireIntensity - dt * 0.15);
+    } else {
+      this.fireIntensity = 1;
+    }
+
+    for (var s = 0; s < this.stars.length; s++) {
+      this.stars[s].phase += this.stars[s].speed * dt;
+    }
+
+    if (Math.random() < 0.002) {
+      this.shootingStars.push({
+        x: rand(W * 0.1, W * 0.9), y: rand(0, H * 0.3),
+        vx: rand(200, 400), vy: rand(100, 200),
+        life: 0.5, maxLife: 0.5
+      });
+    }
+    for (var i = this.shootingStars.length - 1; i >= 0; i--) {
+      var ss = this.shootingStars[i];
+      ss.x += ss.vx * dt;
+      ss.y += ss.vy * dt;
+      ss.life -= dt;
+      if (ss.life <= 0) this.shootingStars.splice(i, 1);
+    }
+
+    var fi = this.fireIntensity;
+    if (fi > 0.01) {
+      var fireCount = Math.floor(3 * fi);
+      for (var i = 0; i < fireCount; i++) {
+        var newP = {
+          x: this.fireX + rand(-15, 15),
+          y: this.fireY,
+          vx: rand(-20, 20),
+          vy: rand(-80, -40) * fi,
+          life: rand(0.5, 1.2) * fi,
+          maxLife: 0,
+          size: rand(3, 8) * fi,
+          phase: rand(0, Math.PI*2)
+        };
+        newP.maxLife = newP.life;
+        this.fireParticles.push(newP);
+      }
+
+      if (Math.random() < 0.05 * fi) {
+        var newS = {
+          x: this.fireX + rand(-10, 10),
+          y: this.fireY,
+          vx: rand(-30, 30),
+          vy: rand(-200, -100) * fi,
+          life: rand(0.5, 1.5),
+          maxLife: 0,
+          size: rand(1, 2)
+        };
+        newS.maxLife = newS.life;
+        this.sparks.push(newS);
+      }
+    }
+
+    for (var i = this.fireParticles.length - 1; i >= 0; i--) {
+      var p = this.fireParticles[i];
+      p.x += p.vx * dt + Math.sin(p.phase + globalTime * 5) * 10 * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      p.size *= 0.995;
+      if (p.life <= 0) this.fireParticles.splice(i, 1);
+    }
+
+    for (var i = this.sparks.length - 1; i >= 0; i--) {
+      var s = this.sparks[i];
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 50 * dt;
+      s.life -= dt;
+      if (s.life <= 0) this.sparks.splice(i, 1);
+    }
+
+    for (var i = 0; i < this.texts.length; i++) {
+      var t = this.texts[i];
+      if (this.timer >= t.startTime && this.textProgress[i] < t.text.length) {
+        this.charTimers[i] += dt * 1000;
+        if (this.charTimers[i] >= this.charSpeed) {
+          this.charTimers[i] = 0;
+          this.textProgress[i]++;
+        }
+      }
+    }
+
+    var totalChars1 = this.textProgress[0];
+    var totalChars2 = this.textProgress[1];
+    var totalChars3 = this.textProgress[2];
+
+    if (totalChars1 > 0) {
+      this.flowers[0].growing = true;
+      this.flowers[0].stemHeight = Math.min(this.flowers[0].maxStemHeight,
+        (totalChars1 / this.texts[0].text.length) * this.flowers[0].maxStemHeight);
+    }
+
+    if (totalChars2 > 0) {
+      this.flowers[0].budOpen = Math.min(0.2, totalChars2 / this.texts[1].text.length * 0.2);
+      this.flowers[1].growing = true;
+      this.flowers[2].growing = true;
+      this.flowers[1].stemHeight = Math.min(this.flowers[1].maxStemHeight,
+        (totalChars2 / this.texts[1].text.length) * this.flowers[1].maxStemHeight);
+      this.flowers[2].stemHeight = Math.min(this.flowers[2].maxStemHeight,
+        (totalChars2 / this.texts[1].text.length) * this.flowers[2].maxStemHeight);
+    }
+
+    if (totalChars3 > 0) {
+      var progress = totalChars3 / this.texts[2].text.length;
+      for (var i = 0; i < 3; i++) {
+        this.flowers[i].blooming = true;
+        this.flowers[i].budOpen = Math.min(1, progress * 1.5);
+      }
+      if (progress > 0.8) {
+        this.flowers[3].growing = true;
+        this.flowers[4].growing = true;
+        this.flowers[3].stemHeight = Math.min(this.flowers[3].maxStemHeight,
+          ((progress - 0.8) / 0.2) * this.flowers[3].maxStemHeight);
+        this.flowers[4].stemHeight = Math.min(this.flowers[4].maxStemHeight,
+          ((progress - 0.8) / 0.2) * this.flowers[4].maxStemHeight);
+        this.flowers[3].budOpen = Math.min(1, ((progress - 0.8) / 0.2) * 2);
+        this.flowers[4].budOpen = Math.min(1, ((progress - 0.8) / 0.2) * 2);
+      }
+      if (this.vineGrowth < 1 && progress > 0.5) {
+        this.vineGrowth = Math.min(1, (progress - 0.5) * 4);
+      }
+      if (totalChars3 === 11 && !this._pollenBurst) {
+        this._pollenBurst = true;
+        particles.spawn(this.flowers[0].x, this.flowers[0].baseY - this.flowers[0].stemHeight, 30, {
+          color: '#ffd54f', size: 2, speed: 1.5, lifetime: 1.2,
+          gravity: 0.5, spread: 3, fadeOut: true, shape: 'circle'
+        });
+      }
+    }
+
+    for (var f = 0; f < this.flowers.length; f++) this.flowers[f].sway += dt * 0.5;
+
+    if (this.timer > 28 && !this.voicePlayed) {
+      this.voicePlayed = true;
+      this.heartDrawing = true;
+      for (var i = 0; i < 10; i++) {
+        this.sparks.push({
+          x: this.fireX + rand(-5, 5), y: this.fireY,
+          vx: rand(-50, 50), vy: rand(-300, -150),
+          life: rand(1, 2), maxLife: 2, size: rand(1, 3)
+        });
+      }
+      // Пробуем файл, иначе синтез
+      if (!audio._playFile('voice_iamhere', 0.5)) {
+        audio._createOscTone(220, 2, 0.05, 'sine');
+        audio._createOscTone(277, 1.5, 0.04, 'sine');
+        audio._createOscTone(330, 1.2, 0.03, 'sine');
+      }
+    }
+
+    if (this.heartDrawing && this.heartProgress < 1) {
+      this.heartProgress = Math.min(1, this.heartProgress + dt * 1.0);
+    }
+
+    particles.update(dt);
+    uiText.textContent = '';
+  }
+
+  draw(drawCtx) {
+    var fi = this.fireIntensity;
+
+    var bgGrad = drawCtx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#050505');
+    bgGrad.addColorStop(1, '#0a0806');
+    drawCtx.fillStyle = bgGrad;
+    drawCtx.fillRect(0, 0, W, H);
+
+    for (var s = 0; s < this.stars.length; s++) {
+      var star = this.stars[s];
+      var a = star.opacity * (0.5 + 0.5 * Math.sin(star.phase));
+      drawCtx.fillStyle = 'rgba(255,255,240,' + a + ')';
+      drawCtx.beginPath();
+      drawCtx.arc(star.x, star.y, star.size, 0, Math.PI*2);
+      drawCtx.fill();
+    }
+
+    for (var si = 0; si < this.shootingStars.length; si++) {
+      var ss = this.shootingStars[si];
+      var a = ss.life / ss.maxLife;
+      drawCtx.strokeStyle = 'rgba(255,255,255,' + (a * 0.7) + ')';
+      drawCtx.lineWidth = 1;
+      drawCtx.beginPath();
+      drawCtx.moveTo(ss.x, ss.y);
+      drawCtx.lineTo(ss.x - ss.vx * 0.05, ss.y - ss.vy * 0.05);
+      drawCtx.stroke();
+    }
+
+    if (fi > 0.01) {
+      var fireGlow = drawCtx.createRadialGradient(this.fireX, this.fireY + 10, 0, this.fireX, this.fireY + 10, 150 * fi);
+      var glowPulse = (0.06 + Math.sin(globalTime * 3) * 0.02) * fi;
+      fireGlow.addColorStop(0, 'rgba(255,152,0,' + glowPulse + ')');
+      fireGlow.addColorStop(0.5, 'rgba(255,100,0,' + (glowPulse * 0.3) + ')');
+      fireGlow.addColorStop(1, 'transparent');
+      drawCtx.fillStyle = fireGlow;
+      drawCtx.beginPath();
+      drawCtx.ellipse(this.fireX, this.fireY + 10, 150 * fi, 80 * fi, 0, 0, Math.PI*2);
+      drawCtx.fill();
+
+      drawCtx.save();
+      drawCtx.globalAlpha = fi;
+      drawCtx.strokeStyle = '#3e2723';
+      drawCtx.lineWidth = 6;
+      drawCtx.lineCap = 'round';
+      var lx = this.fireX, ly = this.fireY;
+      drawCtx.beginPath(); drawCtx.moveTo(lx-25, ly+8); drawCtx.lineTo(lx+15, ly-5); drawCtx.stroke();
+      drawCtx.beginPath(); drawCtx.moveTo(lx+25, ly+10); drawCtx.lineTo(lx-10, ly-3); drawCtx.stroke();
+      drawCtx.beginPath(); drawCtx.moveTo(lx-15, ly+12); drawCtx.lineTo(lx+20, ly+2); drawCtx.stroke();
+      drawCtx.restore();
+
+      for (var pi = 0; pi < this.fireParticles.length; pi++) {
+        var p = this.fireParticles[pi];
+        var lifeRatio = p.maxLife > 0 ? p.life / p.maxLife : 0;
+        if (lifeRatio <= 0) continue;
+        var color;
+        if (lifeRatio > 0.7) color = 'rgba(255,248,225,' + (lifeRatio * fi) + ')';
+        else if (lifeRatio > 0.4) color = 'rgba(255,152,0,' + (lifeRatio * fi) + ')';
+        else color = 'rgba(216,67,21,' + (lifeRatio * fi) + ')';
+
+        drawCtx.fillStyle = color;
+        drawCtx.shadowColor = color;
+        drawCtx.shadowBlur = p.size * 3 * fi;
+        drawCtx.beginPath();
+        drawCtx.arc(p.x, p.y, Math.max(0, p.size * lifeRatio), 0, Math.PI*2);
+        drawCtx.fill();
+      }
+      drawCtx.shadowBlur = 0;
+
+      for (var si2 = 0; si2 < this.sparks.length; si2++) {
+        var sp = this.sparks[si2];
+        var a = sp.maxLife > 0 ? (sp.life / sp.maxLife) * fi : 0;
+        if (a <= 0) continue;
+        drawCtx.fillStyle = 'rgba(255,180,50,' + a + ')';
+        drawCtx.beginPath();
+        drawCtx.arc(sp.x, sp.y, sp.size, 0, Math.PI*2);
+        drawCtx.fill();
+      }
+    }
+
+    for (var fi2 = 0; fi2 < this.flowers.length; fi2++) {
+      var flower = this.flowers[fi2];
+      if (!flower.growing) continue;
+
+      var swayOffset = Math.sin(flower.sway) * 3 * (this.voicePlayed ? 1.5 : 1);
+
+      drawCtx.save();
+      drawCtx.translate(flower.x, flower.baseY);
+
+      drawCtx.strokeStyle = '#4a7c59';
+      drawCtx.lineWidth = 2;
+      drawCtx.beginPath();
+      drawCtx.moveTo(0, 0);
+      drawCtx.quadraticCurveTo(swayOffset * 0.5, -flower.stemHeight * 0.5,
+                           swayOffset, -flower.stemHeight);
+      drawCtx.stroke();
+
+      if (flower.budOpen > 0) {
+        var fx = swayOffset;
+        var fy = -flower.stemHeight;
+
+        if (flower.isSmall) {
+          var petalCount = 8;
+          for (var j = 0; j < petalCount; j++) {
+            var angle = (j / petalCount) * Math.PI * 2;
+            var petalLen = 5 * flower.budOpen;
+            drawCtx.save();
+            drawCtx.translate(fx, fy);
+            drawCtx.rotate(angle);
+            drawCtx.fillStyle = 'rgba(255,255,255,0.85)';
+            drawCtx.beginPath();
+            drawCtx.ellipse(petalLen/2, 0, petalLen, 2, 0, 0, Math.PI*2);
+            drawCtx.fill();
+            drawCtx.restore();
+          }
+          drawCtx.fillStyle = '#fdd835';
+          drawCtx.beginPath();
+          drawCtx.arc(fx, fy, 2.5, 0, Math.PI*2);
+          drawCtx.fill();
+        } else {
+          var petalCount = 5;
+          for (var j = 0; j < petalCount; j++) {
+            var angle = (j / petalCount) * Math.PI * 2 - Math.PI/2;
+            var petalLen = 8 * flower.budOpen;
+            drawCtx.save();
+            drawCtx.translate(fx, fy);
+            drawCtx.rotate(angle + Math.sin(globalTime + j) * 0.05);
+            drawCtx.fillStyle = flower.petalColor;
+            drawCtx.globalAlpha = 0.8;
+            drawCtx.beginPath();
+            drawCtx.ellipse(petalLen/2, 0, petalLen, 3, 0, 0, Math.PI*2);
+            drawCtx.fill();
+            drawCtx.globalAlpha = 1;
+            drawCtx.restore();
+          }
+          drawCtx.fillStyle = '#ffd54f';
+          drawCtx.beginPath();
+          drawCtx.arc(fx, fy, 3, 0, Math.PI*2);
+          drawCtx.fill();
+        }
+      }
+      drawCtx.restore();
+    }
+
+    for (var ti = 0; ti < this.texts.length; ti++) {
+      var t = this.texts[ti];
+      var chars = Math.floor(this.textProgress[ti]);
+      if (chars <= 0) continue;
+
+      var displayStr = t.text.substring(0, chars);
+      var fontSize = t.size === 'large' ?
+        clamp(W*0.04, 24, 44) : clamp(W*0.03, 18, 32);
+      var color = t.size === 'large' ? '#f5e6d3' : '#e0d5c1';
+
+      drawCtx.font = 'italic ' + fontSize + "px 'Cormorant Garamond', serif";
+      drawCtx.fillStyle = color;
+      drawCtx.textAlign = 'center';
+      drawCtx.fillText(displayStr, W/2, H * t.y);
+
+      if (chars < t.text.length && Math.sin(globalTime * 6) > 0) {
+        var tw = drawCtx.measureText(displayStr).width;
+        drawCtx.fillRect(W/2 + tw/2 + 2, H * t.y - fontSize * 0.7, 2, fontSize * 0.8);
+      }
+    }
+
+    if (this.vineGrowth > 0 && this.textProgress[2] > 0) {
+      var text3 = this.texts[2].text.substring(0, Math.floor(this.textProgress[2]));
+      var fontSize3 = clamp(W*0.04, 24, 44);
+      drawCtx.font = 'italic ' + fontSize3 + "px 'Cormorant Garamond', serif";
+      var tw = drawCtx.measureText(text3).width;
+      var tx = W/2 - tw/2 - 15;
+      var ty = H * 0.38 - fontSize3;
+      var bw = tw + 30;
+      var bh = fontSize3 + 20;
+
+      drawCtx.strokeStyle = '#4a7c59';
+      drawCtx.lineWidth = 1;
+      drawCtx.globalAlpha = 0.5;
+
+      var totalLen = 2 * (bw + bh);
+      var drawLen = totalLen * this.vineGrowth;
+
+      drawCtx.beginPath();
+      var drawn = 0;
+      var topLen = Math.min(bw, drawLen);
+      drawCtx.moveTo(tx, ty); drawCtx.lineTo(tx + topLen, ty); drawn += topLen;
+      if (drawn < drawLen) { var r = Math.min(bh, drawLen-drawn); drawCtx.lineTo(tx+bw, ty+r); drawn+=r; }
+      if (drawn < drawLen) { var r = Math.min(bw, drawLen-drawn); drawCtx.lineTo(tx+bw-r, ty+bh); drawn+=r; }
+      if (drawn < drawLen) { var r = Math.min(bh, drawLen-drawn); drawCtx.lineTo(tx, ty+bh-r); }
+      drawCtx.stroke();
+
+      var leafCount = Math.floor(this.vineGrowth * 8);
+      for (var li = 0; li < leafCount; li++) {
+        var lt = li / 8;
+        var lp = lt * totalLen;
+        var lx, ly;
+        if (lp < bw) { lx = tx + lp; ly = ty; }
+        else if (lp < bw+bh) { lx = tx+bw; ly = ty+(lp-bw); }
+        else if (lp < 2*bw+bh) { lx = tx+bw-(lp-bw-bh); ly = ty+bh; }
+        else { lx = tx; ly = ty+bh-(lp-2*bw-bh); }
+        drawCtx.fillStyle = '#6a9b6a';
+        drawCtx.save(); drawCtx.translate(lx, ly); drawCtx.rotate(li*1.2);
+        drawCtx.beginPath(); drawCtx.ellipse(0, 0, 4, 2, 0, 0, Math.PI*2); drawCtx.fill();
+        drawCtx.restore();
+      }
+      drawCtx.globalAlpha = 1;
+    }
+
+    if (this.heartDrawing && this.heartProgress > 0) {
+      var hx = W/2, hy = H * 0.45;
+      var heartSize = 12;
+      drawCtx.strokeStyle = 'rgba(200,180,180,' + Math.min(1, this.heartProgress * 2) + ')';
+      drawCtx.lineWidth = 1.5;
+      drawCtx.beginPath();
+      var steps = Math.floor(this.heartProgress * 60);
+      for (var i = 0; i <= steps; i++) {
+        var t = (i / 60) * Math.PI * 2;
+        var x = hx + heartSize * (16 * Math.pow(Math.sin(t), 3)) / 16;
+        var y = hy - heartSize * (13*Math.cos(t) - 5*Math.cos(2*t) - 2*Math.cos(3*t) - Math.cos(4*t)) / 16;
+        if (i === 0) drawCtx.moveTo(x, y); else drawCtx.lineTo(x, y);
+      }
+      drawCtx.stroke();
+    }
+
+    particles.draw(drawCtx);
+  }
+
+  destroy() {
+    audio.stopCrickets();
+    audio.stopAmbientDrone();
+    audio.stopMusic(5);
+  }
+}
+
+// ============================================================
+// EASTER EGG & IDLE DETECTION
+// ============================================================
+var easterEggTimer = 0;
+var easterEggVisible = false;
+
+function checkIdleEvents(dt) {
+  var idle = globalTime - lastActionTime;
+  
+  if (idle > 30 && !easterEggVisible) {
+    easterEggVisible = true;
+    easterEggEl.style.opacity = '1';
+    audio.playMeowSound();
+    easterEggTimer = 3;
+  }
+  
+  if (easterEggVisible) {
+    easterEggTimer -= dt;
+    if (easterEggTimer <= 0) {
+      easterEggEl.style.opacity = '0';
+      easterEggVisible = false;
+      lastActionTime = globalTime;
+    }
+  }
+}
+
+// ============================================================
+// CUSTOM CURSOR
+// ============================================================
+function updateCursor(dt) {
+  cursorX = lerp(cursorX, mouseX, LERP_CURSOR);
+  cursorY = lerp(cursorY, mouseY, LERP_CURSOR);
+  
+  cursorEl.style.left = cursorX + 'px';
+  cursorEl.style.top = cursorY + 'px';
+  
+  if (cursorPulse) {
+    var s = 1 + Math.sin(globalTime * 6) * 0.3;
+    cursorEl.style.width = (20 * s) + 'px';
+    cursorEl.style.height = (20 * s) + 'px';
+  } else {
+    cursorEl.style.width = '20px';
+    cursorEl.style.height = '20px';
+  }
+  cursorPulse = false;
+}
+
+// ============================================================
+// MAIN GAME LOOP
+// ============================================================
+function gameLoop(timestamp) {
+  var dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+  lastTime = timestamp;
+  globalTime += dt;
+
+  ctx.clearRect(0, 0, W, H);
+
+  if (activeLevel) {
+    activeLevel.update(dt);
+    activeLevel.draw(ctx);
+  }
+
+  updateCursor(dt);
+
+  checkIdleEvents(dt);
+
+  requestAnimationFrame(gameLoop);
+}
+
+// ============================================================
+// INITIALIZATION
+// ============================================================
+function init() {
+  lastTime = performance.now();
+  globalTime = 0;
+  lastActionTime = 0;
+  
+  activeLevel = new Level0();
+  
+  setTimeout(function() {
+    fadeOverlay.style.transition = 'opacity 1.5s ease-in-out';
+    fadeOverlay.style.opacity = '0';
+  }, 50);
+  
+  requestAnimationFrame(gameLoop);
+}
+
+window.addEventListener('load', init);
+
+document.addEventListener('click', function() {
+  audio.init();
+  if (audio.ctx && audio.ctx.state === 'suspended') {
+    audio.ctx.resume().catch(function() {});
+  }
+});
+
+document.addEventListener('touchstart', function() {
+  audio.init();
+  if (audio.ctx && audio.ctx.state === 'suspended') {
+    audio.ctx.resume().catch(function() {});
+  }
+});
+</script>
+</body>
+</html>
